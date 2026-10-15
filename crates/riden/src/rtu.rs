@@ -100,8 +100,10 @@ pub fn parse_read_response(address: u8, count: u16, frame: &[u8]) -> Result<Vec<
         )));
     }
     Ok(frame[3..frame.len() - 2]
-        .chunks_exact(2)
-        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_be_bytes(*pair))
         .collect())
 }
 

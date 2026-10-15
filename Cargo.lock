@@ -416,6 +416,7 @@ dependencies = [
  "libc",
  "serialport",
  "thiserror",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

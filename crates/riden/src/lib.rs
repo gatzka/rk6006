@@ -87,6 +87,8 @@ mod model;
 mod serial;
 mod snapshot;
 mod transport;
+#[cfg(windows)]
+mod win;
 
 pub mod rtu;
 

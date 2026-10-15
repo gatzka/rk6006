@@ -3,6 +3,11 @@
 //! Regression test: the `serialport` crate takes its own `flock` when it
 //! opens a port, which used to make a second process fail to open the port
 //! whenever the first one was in the middle of an exchange.
+//!
+//! Unix only: a pty and `flock` do not exist on Windows, where the port is
+//! opened exclusively.
+
+#![cfg(unix)]
 
 use std::ffi::CStr;
 use std::os::fd::{FromRawFd, OwnedFd};

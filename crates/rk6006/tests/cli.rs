@@ -2,6 +2,7 @@
 //! None of these tests need a device.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -144,6 +145,7 @@ fn flag_port_beats_environment() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn unreadable_port_mentions_permissions() {
     let path = temp("noaccess");
@@ -156,5 +158,43 @@ fn unreadable_port_mentions_permissions() {
         stderr(&out).to_lowercase().contains("permission"),
         "{}",
         stderr(&out)
+    );
+}
+
+/// A file held with no sharing at all behaves like a COM port that another
+/// program has open: opening it fails with a sharing violation. Hosted CI
+/// runners have no COM port, so this stands in for one.
+#[cfg(windows)]
+#[test]
+fn port_held_by_another_program_is_busy_after_the_lock_timeout() {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+
+    let path = temp("held");
+    let held = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+
+    let start = Instant::now();
+    let out = rk6006(&["--port", path.to_str().unwrap(), "raw", "read", "0"]);
+    let elapsed = start.elapsed();
+    drop(held);
+    fs::remove_file(&path).unwrap();
+
+    assert_eq!(code(&out), 4, "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("another program has the port open"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        elapsed >= Duration::from_secs(2),
+        "gave up after {elapsed:?}, before the 2 s lock timeout"
     );
 }

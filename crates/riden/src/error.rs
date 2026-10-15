@@ -10,8 +10,13 @@ pub enum Error {
     #[error("cannot open {port}: {source}")]
     Open { port: String, source: io::Error },
 
-    /// The port lock could not be obtained within the lock timeout.
-    #[error("port busy: could not get the port lock within {0:?}")]
+    /// The port lock could not be obtained within the lock timeout. On
+    /// Windows there is no lock: another program has the port open.
+    #[cfg_attr(unix, error("port busy: could not get the port lock within {0:?}"))]
+    #[cfg_attr(
+        windows,
+        error("port busy: another program has the port open (waited {0:?})")
+    )]
     Busy(Duration),
 
     /// The device did not answer at all.
@@ -66,3 +71,16 @@ impl Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_says_that_another_program_has_the_port() {
+        let msg = Error::Busy(Duration::from_secs(2)).to_string();
+        assert!(msg.contains("another program has the port open"), "{msg}");
+        assert!(msg.contains("2s"), "{msg}");
+        assert!(!msg.contains("lock"), "{msg}");
+    }
+}
