@@ -1,6 +1,6 @@
 //! How readings are named and formatted, shared by `status` and `watch`.
 
-use riden::{Mode, Protection, Snapshot};
+use riden::{Mode, Snapshot};
 use serde_json::{json, Value};
 
 pub fn mode_name(mode: Mode) -> &'static str {
@@ -8,15 +8,6 @@ pub fn mode_name(mode: Mode) -> &'static str {
         Mode::ConstantVoltage => "cv",
         Mode::ConstantCurrent => "cc",
         Mode::Other(_) => "unknown",
-    }
-}
-
-pub fn protection_name(p: Protection) -> &'static str {
-    match p {
-        Protection::None => "none",
-        Protection::Ovp => "ovp",
-        Protection::Ocp => "ocp",
-        Protection::Other(_) => "unknown",
     }
 }
 
@@ -36,7 +27,7 @@ pub fn readings_json(s: &Snapshot) -> Value {
         "power_out": s.p_out,
         "mode": mode_name(s.mode),
         "output": s.output_on,
-        "protection": protection_name(s.protection),
+        "protection": s.protection.name(),
         "ah": s.ah,
         "wh": s.wh,
     })

@@ -152,7 +152,7 @@ mod tests {
             Kind::VerifyFailed
         );
         assert_eq!(
-            kind(riden::Error::ProtectionTripped(riden::Protection::Ocp)),
+            kind(riden::Error::ProtectionTripped(riden::Trip::Ocp)),
             Kind::ProtectionTripped
         );
         assert_eq!(kind(riden::Error::OutputTurnedOff), Kind::VerifyFailed);

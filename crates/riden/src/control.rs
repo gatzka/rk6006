@@ -98,9 +98,9 @@ impl<T: Transport> Device<T> {
                 // Turning the output on clears the protection register, so a
                 // protection reported now tripped after this write.
                 match self.read_registers(REG_PROTECTION, 1) {
-                    Ok(regs) => match Protection::from_register(regs[0]) {
-                        Protection::None => Err(e),
-                        tripped => Err(Error::ProtectionTripped(tripped)),
+                    Ok(regs) => match Protection::from_register(regs[0]).trip() {
+                        None => Err(e),
+                        Some(trip) => Err(Error::ProtectionTripped(trip)),
                     },
                     Err(_) => Err(e),
                 }
@@ -127,9 +127,9 @@ impl<T: Transport> Device<T> {
         if output != 0 {
             return Ok(());
         }
-        match Protection::from_register(protection) {
-            Protection::None => Err(Error::OutputTurnedOff),
-            tripped => Err(Error::ProtectionTripped(tripped)),
+        match Protection::from_register(protection).trip() {
+            None => Err(Error::OutputTurnedOff),
+            Some(trip) => Err(Error::ProtectionTripped(trip)),
         }
     }
 
@@ -213,6 +213,7 @@ mod tests {
     use super::*;
     use crate::device::LinkConfig;
     use crate::mock::{Event, MockTransport};
+    use crate::snapshot::Trip;
 
     fn device() -> Device<MockTransport> {
         Device::new(MockTransport::rk6006(), LinkConfig::default())
@@ -325,7 +326,7 @@ mod tests {
 
     #[test]
     fn confirm_reports_a_trip_after_the_read_back() {
-        for (code, expected) in [(1, Protection::Ovp), (2, Protection::Ocp)] {
+        for (code, expected) in [(1, Trip::Ovp), (2, Trip::Ocp)] {
             let mut mock = MockTransport::rk6006();
             mock.off_after_enable = Some(code);
             let mut dev = Device::new(mock, LinkConfig::default());
@@ -350,16 +351,45 @@ mod tests {
     }
 
     #[test]
+    fn a_corrupted_read_back_does_not_move_the_simulated_trip() {
+        let mut mock = MockTransport::rk6006();
+        mock.off_after_enable = Some(1);
+        let mut dev = Device::new(mock, LinkConfig::default());
+        // The write's echo is fine; corrupt the read-back once. The retry is
+        // the read that counts, so the enable still verifies.
+        dev.write_register(REG_OUTPUT, 1).unwrap();
+        dev.transport_mut().inject(crate::mock::Fault::CorruptCrc);
+        assert_eq!(dev.read_registers(REG_OUTPUT, 1).unwrap(), vec![1]);
+        let err = dev.confirm_output_on(Duration::ZERO).unwrap_err();
+        assert!(matches!(err, Error::ProtectionTripped(Trip::Ovp)), "{err}");
+    }
+
+    #[test]
+    fn the_simulated_trip_fires_once() {
+        let mut mock = MockTransport::rk6006();
+        mock.off_after_enable = Some(1);
+        let mut dev = Device::new(mock, LinkConfig::default());
+        dev.set_output(true).unwrap();
+        assert!(dev.confirm_output_on(Duration::ZERO).is_err());
+        dev.set_output(true).unwrap();
+        dev.confirm_output_on(Duration::ZERO).unwrap();
+        assert_eq!(dev.transport().reg(REG_OUTPUT), 1);
+    }
+
+    #[test]
+    fn reading_the_last_register_does_not_overflow() {
+        let mut dev = device();
+        assert_eq!(dev.read_registers(u16::MAX, 1).unwrap(), vec![0]);
+    }
+
+    #[test]
     fn enable_reports_a_trip_before_the_read_back() {
         let mut mock = MockTransport::rk6006();
         mock.off_after_enable = Some(2);
         mock.off_after_reads = 0;
         let mut dev = Device::new(mock, LinkConfig::default());
         let err = dev.set_output(true).unwrap_err();
-        assert!(
-            matches!(err, Error::ProtectionTripped(Protection::Ocp)),
-            "{err}"
-        );
+        assert!(matches!(err, Error::ProtectionTripped(Trip::Ocp)), "{err}");
     }
 
     #[test]

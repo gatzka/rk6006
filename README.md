@@ -103,6 +103,13 @@ from the device. Values are rounded to the device's resolution (0.01 V,
 0.001 A). Both values are checked against the safety limits before either is
 written. When both change, the decrease is written first.
 
+While the output is on, a `set` that raises the voltage (only with `--force`)
+or the current can make the device's OVP or OCP trip. Such a `set` waits
+500 ms and checks that the output is still on. If a protection tripped, it
+exits with code 9 and names it; the new setpoints stay written, and the
+message says so. A `set` that only lowers values, or any `set` while the
+output is off, does not wait.
+
 ```console
 $ rk6006 set -v 5 -i 0.5
 voltage setpoint 5.00 V
@@ -135,6 +142,11 @@ slot's OVP and OCP alone. `recall` makes a slot the active setting and follows
 the same safety rules as `set`. Like recall on the front panel, it also makes
 the slot's OVP and OCP active, which can raise them; the safety rules only
 check the voltage and current.
+
+The device switches the output off whenever a preset is recalled, as it does
+on its front panel. If the output was on, `recall` says so
+(`the device turned the output off`, and `"output": false` in JSON) and exits
+with 0. Turn the output on again with `rk6006 on`.
 
 ```console
 $ rk6006 preset list
@@ -257,4 +269,4 @@ stderr; with `--json` they are one object such as
 | 6 | device or protocol error (bad CRC, Modbus exception, unsupported model) |
 | 7 | refused by a safety limit |
 | 8 | write verification failed (value read back differs) |
-| 9 | the output protection (OVP or OCP) tripped right after `on` |
+| 9 | the output protection (OVP or OCP) tripped right after `on` or a raising `set` on a live output |
