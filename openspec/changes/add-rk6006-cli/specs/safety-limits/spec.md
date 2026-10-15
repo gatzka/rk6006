@@ -7,7 +7,7 @@ Prevents a typo, a wrong config, or a runaway script from applying a dangerous v
 ## ADDED Requirements
 
 ### Requirement: Hard limits
-The tool SHALL refuse any setpoint above the model's hard limits (RK6006: 60.00 V, 6.100 A), even when `--force` is given.
+The tool SHALL refuse any setpoint above the model's hard limits (RK6006: 61.00 V, 6.100 A), even when `--force` is given.
 
 #### Scenario: Above hard limit with force
 - **WHEN** `rk6006 set -v 65 --force` is run on an RK6006
@@ -26,7 +26,7 @@ The tool SHALL take each soft limit (voltage and current separately) from the fi
 
 #### Scenario: Soft limit above hard limit
 - **WHEN** `--max-voltage 100` is given on an RK6006
-- **THEN** the effective voltage limit is 60 V
+- **THEN** the effective voltage limit is 61 V
 
 ### Requirement: Setpoints above soft limit refused
 A `set` or `preset recall` that would make a setpoint exceed its soft limit SHALL be refused unless `--force` is given.

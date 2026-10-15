@@ -261,7 +261,7 @@ mod tests {
     fn hard_limits_are_enforced_by_the_library_too() {
         let mut dev = device();
         assert!(matches!(
-            dev.set_setpoints(Some(6001), None),
+            dev.set_setpoints(Some(6101), None),
             Err(Error::InvalidValue(_))
         ));
         assert!(matches!(

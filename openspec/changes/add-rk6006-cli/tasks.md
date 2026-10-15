@@ -24,11 +24,11 @@
 
 Each write in this group is announced to the user and needs their agreement before it runs. The output stays off and no load is attached unless the user sets one up.
 
-- [ ] 4.1 Check the maximum voltage and current setpoints on the front panel and fix the model table; verify the table matches what the panel allows
+- [x] 4.1 Check the maximum voltage and current setpoints on the front panel and fix the model table; verify the table matches what the panel allows
 - [x] 4.2 With a load attached and the user's agreement, check the scale of power (regs 12-13), the CV/CC encoding (reg 17), and the Ah/Wh scales (regs 38-41); verify the decoded values match the front panel, and update the design.md register table
 - [x] 4.3 Check the preset layout (regs 80+4n) and whether writing register 19 recalls a preset; verify the result is recorded in design.md, choosing between the main recall approach and the fallback
 - [x] 4.4 If possible, trigger OVP safely (low threshold, no load) to check the protection encoding (reg 16); verify the encoding is recorded, or note it as unverified
-- [ ] 4.5 Update `MockTransport` to match every finding above; verify the existing tests still pass
+- [x] 4.5 Update `MockTransport` to match every finding above; verify the existing tests still pass
 
 ## 5. Writes and sessions (`riden`)
 

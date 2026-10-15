@@ -130,7 +130,7 @@ Observed on unit 15133: in about 1 of 30 runs, the first request after opening t
 
 ```
 struct Model { id: u16, name: &str, v_scale: u16, i_scale: u16, p_scale: u16, v_max: f64, i_max: f64 }
-MODELS = [ RK6006: id 60066, V /100, I /1000, P /100, 60.00 V, 6.100 A ]
+MODELS = [ RK6006: id 60066, V /100, I /1000, P /100, 61.00 V, 6.100 A ]
 ```
 
 The tool matches the exact ID. Supporting another model means adding a row after checking that model's hardware.
@@ -181,7 +181,7 @@ None. This is a new tool. Install with `cargo install --path crates/rk6006`.
 
 ## Open Questions
 
-- Maximum voltage setpoint: is it 60.00 V or slightly more (the RD6006 allows 61 V on some firmware)? Read it from the front panel and adjust the model table if needed.
+- ~~Maximum voltage setpoint: is it 60.00 V or slightly more?~~ The front panel of unit 15133 allows up to 61.00 V and 6.100 A; the model table uses these.
 - Encoding of register 16 (protection). The CV/CC encoding and the power, Ah, and Wh scales are confirmed (see the register table).
 - ~~Does writing register 19 recall a preset?~~ Yes, verified on hardware: after `preset save 9` and a different `set`, `preset recall 9` brought the setpoints back, so the main approach is used and the fallback is not needed. The slot's OVP is applied too: before `preset recall 1` on unit 15133 the stored active OVP was 61.93 V (register 82), and afterwards the front panel showed M1's 62.00 V. This cannot be seen over Modbus (registers 80-83 do not follow, see the register table). OCP is applied as well: with OCP set to 0.050 A on the panel, `preset recall 1` brought the panel back to M1's 6.200 A.
 - Observed during a no-load `on`: the mode register read `cc` while the output capacitor charged (0.009 A at 1-4 V) and `cv` once settled. With the encoding now confirmed under load, this reads as a short current-limited start.

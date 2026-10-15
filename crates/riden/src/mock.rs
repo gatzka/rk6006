@@ -37,7 +37,7 @@ pub struct MockTransport {
     /// When set, `lock` fails with `Busy`.
     pub busy: bool,
     /// Writing slot `n` to register 19 copies preset `n` into registers 8
-    /// and 9. This is what the device is believed to do; see design.md.
+    /// and 9, as the device does (registers 80-83 stay as they are).
     pub emulate_recall: bool,
     /// Simulates the output switching itself off right after an enable has
     /// read back as on: the next read that covers register 18 sees it at 0

@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(
             l.voltage,
             Limit {
-                raw: 6000,
+                raw: 6100,
                 source: Source::Hard
             }
         );
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(
             l.voltage,
             Limit {
-                raw: 6000,
+                raw: 6100,
                 source: Source::Hard
             }
         );

@@ -74,7 +74,7 @@ Model          RK6006 (id 60066)
 Serial         15133
 Firmware       1.09
 Port           /dev/ttyUSB0 (115200 baud, address 1)
-Voltage limit  60.00 V (from model hard limit)
+Voltage limit  61.00 V (from model hard limit)
 Current limit  6.100 A (from model hard limit)
 ```
 
@@ -205,7 +205,7 @@ runaway scripts.
 
 | Rule | Overridable with `--force`? |
 | --- | --- |
-| A setpoint above the model's hard limit (RK6006: 60.00 V, 6.100 A) is refused. | no |
+| A setpoint above the model's hard limit (RK6006: 61.00 V, 6.100 A) is refused. | no |
 | A setpoint above the soft limit is refused. | yes |
 | Raising the voltage setpoint while the output is on is refused. | yes |
 | Turning the output on while a setpoint is above the soft limit (for example one set on the front panel) is refused. | yes |
@@ -227,7 +227,7 @@ $ echo $?
 $ rk6006 on --max-voltage 5      # with 15.00 V set on the device
 error: the voltage setpoint 15.00 V exceeds the soft limit of 5.00 V (from command line flag); output not enabled; use --force to override
 $ rk6006 set -v 70 --force
-error: voltage 70.00 V exceeds the RK6006 hard limit of 60.00 V; --force cannot override this
+error: voltage 70.00 V exceeds the RK6006 hard limit of 61.00 V; --force cannot override this
 ```
 
 Raising the voltage of a live output is refused the same way:
