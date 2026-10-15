@@ -9,7 +9,7 @@ use riden::{Device, Snapshot, Transport};
 
 use crate::cli::WatchFormat;
 use crate::error::{AppError, AppResult};
-use crate::view::{mode_name, on_off, protection_name, readings_json};
+use crate::view::{mode_name, on_off, readings_json};
 
 /// Consecutive failed samples after which `watch` gives up.
 pub const MAX_CONSECUTIVE_FAILURES: u32 = 5;
@@ -78,7 +78,7 @@ pub fn csv_row(ts: &str, s: &Snapshot) -> String {
         s.p_out,
         mode_name(s.mode),
         on_off(s.output_on),
-        protection_name(s.protection),
+        s.protection.name(),
         s.ah,
         s.wh
     )
@@ -109,7 +109,7 @@ pub fn human_line(ts: &str, s: &Snapshot) -> String {
         s.p_out,
         mode_name(s.mode).to_uppercase(),
         on_off(s.output_on),
-        protection_name(s.protection)
+        s.protection.name()
     )
 }
 

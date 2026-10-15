@@ -99,5 +99,5 @@ pub use error::{Error, Result};
 pub use lock::PortLock;
 pub use model::{Model, MODELS};
 pub use serial::SerialTransport;
-pub use snapshot::{Mode, Protection, Snapshot, SNAPSHOT_REGISTERS};
+pub use snapshot::{Mode, Protection, Snapshot, Trip, SNAPSHOT_REGISTERS};
 pub use transport::Transport;

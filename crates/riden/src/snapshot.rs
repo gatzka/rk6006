@@ -24,7 +24,46 @@ pub enum Protection {
     Other(u16),
 }
 
+/// A protection that tripped: what `Protection` can be when something is
+/// wrong. There is no "none", so a trip of nothing cannot be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trip {
+    Ovp,
+    Ocp,
+    Other(u16),
+}
+
+impl fmt::Display for Trip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Trip::Ovp => f.write_str("over-voltage protection (OVP)"),
+            Trip::Ocp => f.write_str("over-current protection (OCP)"),
+            Trip::Other(code) => write!(f, "protection code {code}"),
+        }
+    }
+}
+
 impl Protection {
+    /// The stable short name used in `status`, `watch` and JSON output.
+    pub fn name(self) -> &'static str {
+        match self {
+            Protection::None => "none",
+            Protection::Ovp => "ovp",
+            Protection::Ocp => "ocp",
+            Protection::Other(_) => "unknown",
+        }
+    }
+
+    /// `None` when nothing tripped.
+    pub fn trip(self) -> Option<Trip> {
+        match self {
+            Protection::None => None,
+            Protection::Ovp => Some(Trip::Ovp),
+            Protection::Ocp => Some(Trip::Ocp),
+            Protection::Other(code) => Some(Trip::Other(code)),
+        }
+    }
+
     /// Decodes register 16.
     pub fn from_register(value: u16) -> Self {
         match value {
@@ -32,17 +71,6 @@ impl Protection {
             1 => Protection::Ovp,
             2 => Protection::Ocp,
             other => Protection::Other(other),
-        }
-    }
-}
-
-impl fmt::Display for Protection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Protection::None => f.write_str("no protection"),
-            Protection::Ovp => f.write_str("over-voltage protection (OVP)"),
-            Protection::Ocp => f.write_str("over-current protection (OCP)"),
-            Protection::Other(code) => write!(f, "protection code {code}"),
         }
     }
 }
@@ -197,6 +225,22 @@ mod tests {
         let s = Snapshot::decode(&regs_from_mock(&mut m)).unwrap();
         assert_eq!((s.v_out, s.i_out, s.p_out), (4.96, 0.101, 0.5));
         assert_eq!(s.mode, Mode::ConstantCurrent);
+    }
+
+    #[test]
+    fn protection_names_and_trips() {
+        let all = [
+            (0, "none", None),
+            (1, "ovp", Some(Trip::Ovp)),
+            (2, "ocp", Some(Trip::Ocp)),
+            (7, "unknown", Some(Trip::Other(7))),
+        ];
+        for (code, name, trip) in all {
+            let p = Protection::from_register(code);
+            assert_eq!((p.name(), p.trip()), (name, trip), "register value {code}");
+        }
+        assert_eq!(Trip::Ovp.to_string(), "over-voltage protection (OVP)");
+        assert_eq!(Trip::Other(7).to_string(), "protection code 7");
     }
 
     #[test]

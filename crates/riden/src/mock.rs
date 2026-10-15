@@ -37,12 +37,18 @@ pub struct MockTransport {
     /// When set, `lock` fails with `Busy`.
     pub busy: bool,
     /// Writing slot `n` to register 19 copies preset `n` into registers 8
-    /// and 9, as the device does (registers 80-83 stay as they are).
+    /// and 9 and switches the output off, as the device does (registers 80-83
+    /// stay as they are).
     pub emulate_recall: bool,
     /// Simulates the output switching itself off right after an enable:
-    /// once `off_after_reads` reads of register 18 have seen it on, register
+    /// once `off_after_reads` reads of register 18 have seen it on (counted
+    /// from an enable, or from a write to registers 8, 9 or 19 while the
+    /// output is on), register
     /// 18 drops to 0 and register 16 takes this value (1 OVP, 2 OCP, or 0 as
     /// if the front panel's button had been pressed).
+    ///
+    /// One-shot: the field is cleared when the trip fires, so a later enable
+    /// succeeds unless a test sets it again.
     pub off_after_enable: Option<u16>,
     /// Reads of register 18 that still see the output on: 1 (the default)
     /// lets the enable's own read-back pass, 0 trips before it.
@@ -129,11 +135,24 @@ impl MockTransport {
         frame
     }
 
+    /// Whether `request` is a read whose range covers `register`. Computed in
+    /// `u32`, so a read ending at register 65535 cannot overflow.
+    fn reads_register(request: &[u8], register: u16) -> bool {
+        if request[1] != rtu::FN_READ_HOLDING {
+            return false;
+        }
+        let start = u32::from(u16::from_be_bytes([request[2], request[3]]));
+        let count = u32::from(u16::from_be_bytes([request[4], request[5]]));
+        (start..start + count).contains(&u32::from(register))
+    }
+
     fn advance_off_after_enable(&mut self) {
         match self.off_countdown {
             Some(0) => {
+                // The trip fires once; a later enable succeeds unless a test
+                // sets `off_after_enable` again.
                 self.off_countdown = None;
-                let protection = self.off_after_enable.unwrap_or(0);
+                let protection = self.off_after_enable.take().unwrap_or(0);
                 self.regs.insert(16, protection);
                 self.regs.insert(18, 0);
             }
@@ -148,12 +167,9 @@ impl MockTransport {
             rtu::FN_READ_HOLDING => {
                 let start = u16::from_be_bytes([request[2], request[3]]);
                 let count = u16::from_be_bytes([request[4], request[5]]);
-                if (start..start + count).contains(&18) {
-                    self.advance_off_after_enable();
-                }
                 let mut frame = vec![self.address, function, (count * 2) as u8];
-                for r in start..start + count {
-                    frame.extend_from_slice(&self.reg(r).to_be_bytes());
+                for r in u32::from(start)..u32::from(start) + u32::from(count) {
+                    frame.extend_from_slice(&self.reg(r as u16).to_be_bytes());
                 }
                 Self::with_crc(frame)
             }
@@ -172,11 +188,20 @@ impl MockTransport {
                         self.off_countdown = Some(self.off_after_reads);
                     }
                 }
+                if matches!(register, 8 | 9 | 19)
+                    && self.reg(18) != 0
+                    && self.off_after_enable.is_some()
+                {
+                    // A change on a live output can trip a protection too.
+                    self.off_countdown = Some(self.off_after_reads);
+                }
                 if register == 19 && self.emulate_recall && (1..=9).contains(&value) {
                     let base = 80 + 4 * value;
                     let (v, i) = (self.reg(base), self.reg(base + 1));
                     self.regs.insert(8, v);
                     self.regs.insert(9, i);
+                    // The device switches the output off on every recall.
+                    self.regs.insert(18, 0);
                 }
                 request.to_vec()
             }
@@ -201,7 +226,13 @@ impl Transport for MockTransport {
             Some(Fault::Exception(code)) => {
                 Ok(Self::with_crc(vec![self.address, request[1] | 0x80, code]))
             }
-            None => Ok(self.respond(request)),
+            None => {
+                // Only replies the caller receives count as reads.
+                if Self::reads_register(request, 18) {
+                    self.advance_off_after_enable();
+                }
+                Ok(self.respond(request))
+            }
         }
     }
 

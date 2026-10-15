@@ -1,7 +1,7 @@
 use std::io;
 use std::time::Duration;
 
-use crate::snapshot::Protection;
+use crate::snapshot::Trip;
 
 /// Everything that can go wrong while talking to the device.
 #[derive(Debug, thiserror::Error)]
@@ -40,7 +40,7 @@ pub enum Error {
 
     /// The device turned the output off again right after it was enabled.
     #[error("the output turned itself off: {0} tripped")]
-    ProtectionTripped(Protection),
+    ProtectionTripped(Trip),
 
     /// The output was enabled and read back as on, but was off again a moment
     /// later without a protection reported.
