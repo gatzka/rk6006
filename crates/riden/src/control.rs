@@ -150,7 +150,7 @@ impl<T: Transport> Device<T> {
         let count = 4 * PRESET_SLOTS.clone().count() as u16;
         let regs = self.read_registers(first, count)?;
         Ok(PRESET_SLOTS
-            .zip(regs.chunks_exact(4))
+            .zip(regs.as_chunks::<4>().0)
             .map(|(slot, r)| {
                 (
                     slot,

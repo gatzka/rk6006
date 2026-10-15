@@ -14,7 +14,11 @@ crates/rk6006   command line tool
 cargo install --path crates/rk6006
 ```
 
-## Permissions
+The repository pins its Rust toolchain in `rust-toolchain.toml`. Inside the
+repository, `rustup` downloads that version (with clippy, rustfmt and the
+Windows target) on the first `cargo` call, whatever your default toolchain is.
+
+## Permissions (Linux)
 
 The tool needs read/write access to the serial device. On most distributions
 the device node belongs to a group; add yourself to it and log in again:
@@ -37,16 +41,45 @@ First match wins:
    and the single one that answers as a supported Riden is used. Zero matches
    exit with code 3, several matches with code 2.
 
-Several instances can use the port at the same time (for example a `watch`
-that logs while a script changes the voltage). Each request takes a lock
-for the duration of one request and response only. If the lock cannot be
-obtained within 2 seconds the tool exits with code 4.
+On Linux, several instances can use the port at the same time (for example a
+`watch` that logs while a script changes the voltage). Each request takes a
+lock for the duration of one request and response only. If the lock cannot be
+obtained within 2 seconds the tool exits with code 4. Windows does not share
+the port, see [Windows](#windows).
+
+## Windows
+
+The tool builds and runs on Windows with the same commands and options.
+
+- Name the port as a COM port: `--port COM3` (or `RK6006_PORT=COM3`, or
+  `port = "COM3"` in the config file). The COM number is shown in the Device
+  Manager under "Ports (COM & LPT)". Auto-detection of the CH340 uses the same
+  code as on Linux but has not been tried on Windows, so name the port if it
+  does not find the supply.
+- No group setup is needed, and the `uucp`/`dialout` hints do not apply.
+- Windows opens a COM port exclusively, so **instances cannot share the
+  port**. While a `watch` runs, any other `rk6006` command has to wait: it
+  retries for 2 seconds, then exits with code 4 and says that another program
+  has the port open. Short commands started from two scripts take turns. Stop
+  the `watch` first if you want to change something while it logs.
+- The default config file is `%APPDATA%\rk6006\config.toml`, see
+  [Config file](#config-file). Check where the file is expected if a soft
+  limit does not seem to apply.
+- CI builds, lints and tests the Windows version, but without a device.
+  Talking to a real supply from Windows has not been verified.
 
 ## Config file
 
-`~/.config/rk6006/config.toml` (or `$XDG_CONFIG_HOME/rk6006/config.toml`, or
-the file given with `--config`). All keys are optional; unknown keys are an
-error so that a typo never silently removes a limit.
+The file given with `--config`, else `$XDG_CONFIG_HOME/rk6006/config.toml` when
+`XDG_CONFIG_HOME` is set (on every platform), else:
+
+| Platform | Default location |
+|---|---|
+| Linux, other Unix | `~/.config/rk6006/config.toml` |
+| Windows | `%APPDATA%\rk6006\config.toml` |
+
+All keys are optional; unknown keys are an error so that a typo never silently
+removes a limit.
 
 ```toml
 port = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
@@ -264,7 +297,7 @@ stderr; with `--json` they are one object such as
 | 1 | internal error |
 | 2 | usage or config error |
 | 3 | device not found, or port cannot be opened (also permission denied) |
-| 4 | port busy (lock not obtained) |
+| 4 | port busy (Linux: lock not obtained; Windows: another program has the port open) |
 | 5 | no response from the device |
 | 6 | device or protocol error (bad CRC, Modbus exception, unsupported model) |
 | 7 | refused by a safety limit |

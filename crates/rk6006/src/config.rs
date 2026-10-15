@@ -19,11 +19,40 @@ pub struct Config {
     pub max_current: Option<f64>,
 }
 
-/// `$XDG_CONFIG_HOME/rk6006/config.toml`, else `~/.config/rk6006/config.toml`.
-pub fn default_path(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let base = match xdg.filter(|v| !v.is_empty()) {
+/// Where the default config file lives when `XDG_CONFIG_HOME` is not set.
+/// A parameter rather than a `cfg` so that both rules are tested everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Unix,
+    Windows,
+}
+
+impl Platform {
+    pub const fn current() -> Self {
+        if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Unix
+        }
+    }
+}
+
+/// `$XDG_CONFIG_HOME/rk6006/config.toml` when that is set, on every platform.
+/// Otherwise `~/.config/rk6006/config.toml` on Unix and
+/// `%APPDATA%\rk6006\config.toml` on Windows.
+pub fn default_path(
+    platform: Platform,
+    xdg: Option<OsString>,
+    home: Option<OsString>,
+    appdata: Option<OsString>,
+) -> Option<PathBuf> {
+    let non_empty = |v: Option<OsString>| v.filter(|v| !v.is_empty());
+    let base = match non_empty(xdg) {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(home.filter(|v| !v.is_empty())?).join(".config"),
+        None => match platform {
+            Platform::Unix => PathBuf::from(non_empty(home)?).join(".config"),
+            Platform::Windows => PathBuf::from(non_empty(appdata)?),
+        },
     };
     Some(base.join("rk6006").join("config.toml"))
 }
@@ -40,8 +69,10 @@ pub fn load(explicit: Option<&Path>) -> AppResult<Config> {
         Some(path) => (path.to_path_buf(), true),
         None => {
             let default = default_path(
+                Platform::current(),
                 std::env::var_os("XDG_CONFIG_HOME"),
                 std::env::var_os("HOME"),
+                std::env::var_os("APPDATA"),
             );
             match default {
                 Some(path) => (path, false),
@@ -64,13 +95,41 @@ mod tests {
     use super::*;
     use crate::error::Kind;
 
+    fn os(s: &str) -> Option<OsString> {
+        Some(s.into())
+    }
+
+    fn tail(base: &str) -> PathBuf {
+        PathBuf::from(base).join("rk6006").join("config.toml")
+    }
+
     #[test]
-    fn default_path_prefers_xdg() {
-        let p = default_path(Some("/x".into()), Some("/home/u".into())).unwrap();
-        assert_eq!(p, PathBuf::from("/x/rk6006/config.toml"));
-        let p = default_path(None, Some("/home/u".into())).unwrap();
+    fn default_path_prefers_xdg_on_every_platform() {
+        for platform in [Platform::Unix, Platform::Windows] {
+            let p = default_path(platform, os("/x"), os("/home/u"), os("/appdata")).unwrap();
+            assert_eq!(p, tail("/x"), "{platform:?}");
+        }
+    }
+
+    #[test]
+    fn unix_falls_back_to_home_dot_config() {
+        let p = default_path(Platform::Unix, None, os("/home/u"), os("/appdata")).unwrap();
         assert_eq!(p, PathBuf::from("/home/u/.config/rk6006/config.toml"));
-        assert!(default_path(None, None).is_none());
+        assert!(default_path(Platform::Unix, None, None, os("/appdata")).is_none());
+    }
+
+    #[test]
+    fn windows_falls_back_to_appdata() {
+        let appdata = r"C:\Users\u\AppData\Roaming";
+        let p = default_path(Platform::Windows, None, os("/home/u"), os(appdata)).unwrap();
+        assert_eq!(p, tail(appdata));
+    }
+
+    #[test]
+    fn missing_or_empty_variables_give_no_default() {
+        assert!(default_path(Platform::Windows, None, os("/home/u"), None).is_none());
+        assert!(default_path(Platform::Windows, os(""), None, os("")).is_none());
+        assert!(default_path(Platform::Unix, os(""), os(""), os("/appdata")).is_none());
     }
 
     #[test]
