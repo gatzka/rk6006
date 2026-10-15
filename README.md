@@ -1,0 +1,241 @@
+# rk6006
+
+Command line tool and Rust library for the Riden RK6006 bench power supply,
+which shows up as a USB serial port (CH340, `1a86:7523`) and speaks Modbus RTU.
+
+```text
+crates/riden    library: Modbus RTU, register map, typed device API
+crates/rk6006   command line tool
+```
+
+## Install
+
+```sh
+cargo install --path crates/rk6006
+```
+
+## Permissions
+
+The tool needs read/write access to the serial device. On most distributions
+the device node belongs to a group; add yourself to it and log in again:
+
+```sh
+ls -l /dev/ttyUSB0          # shows the group, e.g. uucp (Arch) or dialout (Debian/Ubuntu)
+sudo usermod -aG uucp "$USER"
+```
+
+Without access, the tool exits with code 3 and says so.
+
+## Choosing the port
+
+First match wins:
+
+1. `--port <path>`
+2. `RK6006_PORT` environment variable
+3. `port` in the config file
+4. auto-detection: every CH340 (`1a86:7523`) port is asked for its model id,
+   and the single one that answers as a supported Riden is used. Zero matches
+   exit with code 3, several matches with code 2.
+
+Several instances can use the port at the same time (for example a `watch`
+that logs while a script changes the voltage). Each request takes a lock
+for the duration of one request and response only. If the lock cannot be
+obtained within 2 seconds the tool exits with code 4.
+
+## Config file
+
+`~/.config/rk6006/config.toml` (or `$XDG_CONFIG_HOME/rk6006/config.toml`, or
+the file given with `--config`). All keys are optional; unknown keys are an
+error so that a typo never silently removes a limit.
+
+```toml
+port = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+baud = 115200        # default
+address = 1          # default Modbus slave address
+max_voltage = 12.0   # soft limit, volts
+max_current = 1.5    # soft limit, amps
+```
+
+A missing default file is fine; a file named with `--config` must exist.
+
+## Commands
+
+Global options: `--port`, `--baud`, `--address`, `--config`, `--json`,
+`--max-voltage`, `--max-current`, `--force`.
+
+### `info`
+
+Model, serial number, firmware, the port and link parameters in use, and the
+effective soft limits with where each one came from.
+
+```console
+$ rk6006 info
+Model          RK6006 (id 60066)
+Serial         15123
+Firmware       1.09
+Port           /dev/ttyUSB0 (115200 baud, address 1)
+Voltage limit  60.00 V (from model hard limit)
+Current limit  6.100 A (from model hard limit)
+```
+
+### `status`
+
+Setpoints, live readings and protection state, all from one request so the
+values belong together.
+
+```console
+$ rk6006 status
+Setpoint     15.00 V  6.100 A
+Output       0.00 V  0.000 A  0.00 W  (off, CV)
+Input        68.34 V
+Protection   none
+Keypad       locked
+Temperature  internal 35 C, external not connected
+Energy       0.000 Ah  0.000 Wh
+```
+
+With `--json` the external temperature is `null` when no probe is connected.
+
+### `set [-v <volts>] [-i <amps>]`
+
+Changes the voltage and/or current setpoint and prints the values read back
+from the device. Values are rounded to the device's resolution (0.01 V,
+0.001 A). Both values are checked against the safety limits before either is
+written. When both change, the decrease is written first.
+
+```console
+$ rk6006 set -v 5 -i 0.5
+voltage setpoint 5.00 V
+current setpoint 0.500 A
+```
+
+### `on` / `off`
+
+Turns the output on or off. Asking for the state it is already in is not an
+error. `on` first checks the active setpoints against the soft limits (they
+may have been changed on the front panel); `off` is never blocked.
+
+### `preset list | save <slot> | recall <slot>`
+
+Slots 1 to 9. `save` stores the active voltage and current and leaves the
+slot's OVP and OCP alone. `recall` makes a slot the active setting and follows
+the same safety rules as `set`.
+
+```console
+$ rk6006 preset list
+M1  5.00 V  6.100 A  OVP 62.00 V  OCP 6.200 A
+...
+```
+
+### `watch [--interval <time>] [--count <n>] [--format human|csv|json]`
+
+Prints a sample of the output voltage, current, power, mode, output state,
+protection state and accumulated Ah/Wh every `--interval` (default `500ms`;
+`2s`, `0.25s` and bare seconds also work) until interrupted, or until
+`--count` samples were printed. Each sample is stamped with an RFC 3339 time.
+`--json` is the same as `--format json` (one object per line).
+
+```console
+$ rk6006 watch --format csv --count 3
+timestamp,voltage_out,current_out,power_out,mode,output,protection,ah,wh
+2026-10-14T21:21:42.166+02:00,0.00,0.000,0.00,cv,off,none,0.000,0.000
+2026-10-14T21:21:42.666+02:00,0.00,0.000,0.00,cv,off,none,0.000,0.000
+2026-10-14T21:21:43.166+02:00,0.00,0.000,0.00,cv,off,none,0.000,0.000
+```
+
+Units in CSV and JSON are volts, amps, watts, amp-hours and watt-hours.
+Samples are taken on a fixed grid, so timestamps do not drift over a long
+log. A failed sample is reported on stderr and skipped; after 5 failures in a
+row `watch` exits with that error's exit code. Ctrl-C ends it cleanly with
+exit code 0, and so does a closed pipe (`| head`).
+
+The device needs about 140 ms to answer, so an interval below that simply
+samples as fast as the device allows. Other commands can run alongside:
+
+```sh
+rk6006 watch --format csv > log.csv &
+rk6006 set -v 5            # takes its turn on the port
+```
+
+### `raw read <register> [count]`
+
+Reads 1 to 125 holding registers. Numbers may be decimal or `0x` hex. Works
+without checking the model, which makes it useful for exploring.
+
+```console
+$ rk6006 raw read 0
+reg   0 = 60066  (0xeaa2)
+$ rk6006 --json raw read 8 2
+{"registers":[{"register":8,"value":1500},{"register":9,"value":6100}]}
+```
+
+### `raw write <register> <value>`
+
+Writes one register and reads it back. It bypasses every safety rule, so it
+is refused (exit code 7) unless `--force` is given.
+
+```console
+$ rk6006 raw write 8 500
+error: raw write bypasses all safety limits; use --force to write anyway
+$ echo $?
+7
+```
+
+## Safety limits
+
+Writes change real electrical output, so the tool protects against typos and
+runaway scripts.
+
+| Rule | Overridable with `--force`? |
+| --- | --- |
+| A setpoint above the model's hard limit (RK6006: 60.00 V, 6.100 A) is refused. | no |
+| A setpoint above the soft limit is refused. | yes |
+| Raising the voltage setpoint while the output is on is refused. | yes |
+| Turning the output on while a setpoint is above the soft limit (for example one set on the front panel) is refused. | yes |
+
+Soft limits come from the first of: `--max-voltage` / `--max-current`,
+`RK6006_MAX_VOLTAGE` / `RK6006_MAX_CURRENT`, the config file's `max_voltage` /
+`max_current`, and finally the hard limit. A soft limit above the hard limit
+is capped to it. Lowering the voltage, changing the current, and turning the
+output off are never blocked by the live-output rule.
+
+Refusals exit with code 7, name the limit and where it came from, and write
+nothing.
+
+```console
+$ rk6006 set -v 20 --max-voltage 12
+error: voltage 20.00 V exceeds the soft limit of 12.00 V (from command line flag); use --force to override
+$ echo $?
+7
+$ rk6006 on --max-voltage 5      # with 15.00 V set on the device
+error: the voltage setpoint 15.00 V exceeds the soft limit of 5.00 V (from command line flag); output not enabled; use --force to override
+$ rk6006 set -v 70 --force
+error: voltage 70.00 V exceeds the RK6006 hard limit of 60.00 V; --force cannot override this
+```
+
+Raising the voltage of a live output is refused the same way:
+
+```console
+$ rk6006 on
+$ rk6006 set -v 6                # while 5.00 V is set and the output is on
+error: the output is on; raising the voltage from 5.00 V to 6.00 V is refused (lower it, turn the output off first, or use --force to override)
+```
+
+## Output and exit codes
+
+Human readable text by default. With `--json` every command prints exactly
+one JSON object to stdout (`watch` prints one per line). Errors always go to
+stderr; with `--json` they are one object such as
+`{"error":{"kind":"safety_refused","message":"..."}}` and stdout stays empty.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | success |
+| 1 | internal error |
+| 2 | usage or config error |
+| 3 | device not found, or port cannot be opened (also permission denied) |
+| 4 | port busy (lock not obtained) |
+| 5 | no response from the device |
+| 6 | device or protocol error (bad CRC, Modbus exception, unsupported model) |
+| 7 | refused by a safety limit |
+| 8 | write verification failed (value read back differs) |

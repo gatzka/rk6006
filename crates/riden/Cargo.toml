@@ -1,0 +1,11 @@
+[package]
+name = "riden"
+description = "Modbus RTU driver for Riden RK60xx bench power supplies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serialport.workspace = true
+thiserror.workspace = true
+libc.workspace = true

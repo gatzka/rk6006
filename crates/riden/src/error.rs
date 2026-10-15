@@ -1,0 +1,54 @@
+use std::io;
+use std::time::Duration;
+
+/// Everything that can go wrong while talking to the device.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The serial port could not be opened.
+    #[error("cannot open {port}: {source}")]
+    Open { port: String, source: io::Error },
+
+    /// The port lock could not be obtained within the lock timeout.
+    #[error("port busy: could not get the port lock within {0:?}")]
+    Busy(Duration),
+
+    /// The device did not answer at all.
+    #[error("no response from the device")]
+    NoResponse,
+
+    /// The response was corrupted, truncated or did not match the request.
+    #[error("bad response: {0}")]
+    Protocol(String),
+
+    /// The device answered with a Modbus exception.
+    #[error("device returned Modbus exception code {0:#04x}")]
+    Exception(u8),
+
+    /// Register 0 holds a model id this crate does not know.
+    #[error("unsupported model id {0}")]
+    UnsupportedModel(u16),
+
+    /// A written value did not read back as written.
+    #[error("write verification failed for register {register}: wrote {wrote}, read back {read}")]
+    VerifyFailed {
+        register: u16,
+        wrote: u16,
+        read: u16,
+    },
+
+    /// A caller-supplied value is outside what the device or protocol allows.
+    #[error("invalid value: {0}")]
+    InvalidValue(String),
+
+    #[error("I/O error: {0}")]
+    Io(#[from] io::Error),
+}
+
+impl Error {
+    /// Errors that are worth retrying: the device may answer correctly next time.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Error::NoResponse | Error::Protocol(_))
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

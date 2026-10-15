@@ -1,0 +1,331 @@
+//! Operations that change the device: setpoints, output, presets.
+//!
+//! Setpoints are plain integers in register units (RK6006: 0.01 V and
+//! 0.001 A). Converting from volts and amps, and deciding what is allowed,
+//! is the caller's business; this module only refuses what the hardware
+//! cannot do.
+
+use crate::device::Device;
+use crate::error::{Error, Result};
+use crate::transport::Transport;
+
+pub const REG_V_SET: u16 = 8;
+pub const REG_I_SET: u16 = 9;
+pub const REG_OUTPUT: u16 = 18;
+/// Writing a slot number here recalls that preset.
+pub const REG_PRESET_RECALL: u16 = 19;
+/// Preset slot `n` occupies four registers from `PRESET_BASE + 4 * n`:
+/// voltage, current, OVP, OCP.
+pub const PRESET_BASE: u16 = 80;
+
+/// Usable preset slots. Slot 0 mirrors the active settings and is left alone.
+pub const PRESET_SLOTS: std::ops::RangeInclusive<u8> = 1..=9;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preset {
+    pub v_raw: u16,
+    pub i_raw: u16,
+    pub ovp_raw: u16,
+    pub ocp_raw: u16,
+}
+
+fn slot_register(slot: u8) -> Result<u16> {
+    if PRESET_SLOTS.contains(&slot) {
+        Ok(PRESET_BASE + 4 * u16::from(slot))
+    } else {
+        Err(Error::InvalidValue(format!(
+            "preset slot must be {}-{}, got {slot}",
+            PRESET_SLOTS.start(),
+            PRESET_SLOTS.end()
+        )))
+    }
+}
+
+impl<T: Transport> Device<T> {
+    /// Active voltage and current setpoints, in register units.
+    pub fn setpoints(&mut self) -> Result<(u16, u16)> {
+        let regs = self.read_registers(REG_V_SET, 2)?;
+        Ok((regs[0], regs[1]))
+    }
+
+    /// Changes the setpoints, each verified by reading it back.
+    ///
+    /// When both change, decreases are written first so the output never
+    /// passes through a state above both the old and the new setpoints.
+    /// Values above the model's hard limits are refused without writing.
+    pub fn set_setpoints(&mut self, voltage: Option<u16>, current: Option<u16>) -> Result<()> {
+        self.session(|dev| {
+            let model = dev.identify()?;
+            if voltage.is_some_and(|v| v > model.v_max_raw)
+                || current.is_some_and(|i| i > model.i_max_raw)
+            {
+                return Err(Error::InvalidValue(
+                    "setpoint above the hard limit of the model".into(),
+                ));
+            }
+            let (old_v, old_i) = dev.setpoints()?;
+            let mut writes: Vec<(u16, u16, bool)> = Vec::new();
+            if let Some(v) = voltage {
+                writes.push((REG_V_SET, v, v < old_v));
+            }
+            if let Some(i) = current {
+                writes.push((REG_I_SET, i, i < old_i));
+            }
+            // `false < true`, so sort decreases (true) first by reversing.
+            writes.sort_by_key(|&(_, _, decrease)| !decrease);
+            for (register, value, _) in writes {
+                dev.write_register_verified(register, value)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Turns the output on or off. Asking for the current state is fine.
+    pub fn set_output(&mut self, on: bool) -> Result<()> {
+        self.write_register_verified(REG_OUTPUT, u16::from(on))
+    }
+
+    pub fn read_preset(&mut self, slot: u8) -> Result<Preset> {
+        let base = slot_register(slot)?;
+        let r = self.read_registers(base, 4)?;
+        Ok(Preset {
+            v_raw: r[0],
+            i_raw: r[1],
+            ovp_raw: r[2],
+            ocp_raw: r[3],
+        })
+    }
+
+    /// All usable slots, from one request.
+    pub fn list_presets(&mut self) -> Result<Vec<(u8, Preset)>> {
+        let first = slot_register(*PRESET_SLOTS.start())?;
+        let count = 4 * PRESET_SLOTS.clone().count() as u16;
+        let regs = self.read_registers(first, count)?;
+        Ok(PRESET_SLOTS
+            .zip(regs.chunks_exact(4))
+            .map(|(slot, r)| {
+                (
+                    slot,
+                    Preset {
+                        v_raw: r[0],
+                        i_raw: r[1],
+                        ovp_raw: r[2],
+                        ocp_raw: r[3],
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// Stores the active voltage and current in `slot`, keeping the slot's
+    /// OVP and OCP.
+    pub fn save_preset(&mut self, slot: u8) -> Result<Preset> {
+        let base = slot_register(slot)?;
+        self.session(|dev| {
+            let (v, i) = dev.setpoints()?;
+            dev.write_register_verified(base, v)?;
+            dev.write_register_verified(base + 1, i)?;
+            dev.read_preset(slot)
+        })
+    }
+
+    /// Makes `slot` active through the device's own recall, so the slot's
+    /// OVP and OCP apply as they do from the front panel. The new setpoints
+    /// are read back and must match the slot.
+    ///
+    /// This takes effect immediately, even on a live output; callers decide
+    /// beforehand whether that is acceptable (see [`Device::read_preset`]).
+    pub fn recall_preset(&mut self, slot: u8) -> Result<()> {
+        slot_register(slot)?;
+        self.session(|dev| {
+            let preset = dev.read_preset(slot)?;
+            dev.write_register(REG_PRESET_RECALL, u16::from(slot))?;
+            let (v, i) = dev.setpoints()?;
+            if v != preset.v_raw {
+                return Err(Error::VerifyFailed {
+                    register: REG_V_SET,
+                    wrote: preset.v_raw,
+                    read: v,
+                });
+            }
+            if i != preset.i_raw {
+                return Err(Error::VerifyFailed {
+                    register: REG_I_SET,
+                    wrote: preset.i_raw,
+                    read: i,
+                });
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::LinkConfig;
+    use crate::mock::{Event, MockTransport};
+
+    fn device() -> Device<MockTransport> {
+        Device::new(MockTransport::rk6006(), LinkConfig::default())
+    }
+
+    /// Register numbers of all 0x06 writes, in order.
+    fn written(dev: &Device<MockTransport>) -> Vec<(u16, u16)> {
+        dev.transport()
+            .requests()
+            .iter()
+            .filter(|r| r[1] == 0x06)
+            .map(|r| {
+                (
+                    u16::from_be_bytes([r[2], r[3]]),
+                    u16::from_be_bytes([r[4], r[5]]),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sets_both_setpoints() {
+        let mut dev = device();
+        dev.set_setpoints(Some(1200), Some(1500)).unwrap();
+        assert_eq!(dev.setpoints().unwrap(), (1200, 1500));
+    }
+
+    #[test]
+    fn leaves_the_other_setpoint_alone() {
+        let mut dev = device();
+        dev.set_setpoints(Some(500), None).unwrap();
+        assert_eq!(dev.setpoints().unwrap(), (500, 6100));
+        assert_eq!(written(&dev), vec![(REG_V_SET, 500)]);
+    }
+
+    #[test]
+    fn decreases_are_written_before_increases() {
+        // 13.98 V / 6.100 A -> 20 V / 1 A: current goes down, voltage up.
+        let mut dev = device();
+        dev.set_setpoints(Some(2000), Some(1000)).unwrap();
+        assert_eq!(written(&dev), vec![(REG_I_SET, 1000), (REG_V_SET, 2000)]);
+
+        // 13.98 V / 6.100 A -> 5 V / 6.1 A... voltage down, current equal.
+        let mut dev = device();
+        dev.set_setpoints(Some(500), Some(6100)).unwrap();
+        assert_eq!(written(&dev)[0], (REG_V_SET, 500));
+    }
+
+    #[test]
+    fn writes_happen_under_one_lock() {
+        let mut dev = device();
+        dev.set_setpoints(Some(2000), Some(1000)).unwrap();
+        let events = dev.transport().events();
+        assert_eq!(events.iter().filter(|e| **e == Event::Lock).count(), 1);
+        assert_eq!(events.last(), Some(&Event::Unlock));
+    }
+
+    #[test]
+    fn hard_limits_are_enforced_by_the_library_too() {
+        let mut dev = device();
+        assert!(matches!(
+            dev.set_setpoints(Some(6001), None),
+            Err(Error::InvalidValue(_))
+        ));
+        assert!(matches!(
+            dev.set_setpoints(None, Some(6101)),
+            Err(Error::InvalidValue(_))
+        ));
+        assert!(written(&dev).is_empty());
+    }
+
+    #[test]
+    fn mismatch_after_write_is_reported() {
+        let mut mock = MockTransport::rk6006();
+        mock.clamp_register(REG_V_SET, 1000);
+        let mut dev = Device::new(mock, LinkConfig::default());
+        let err = dev.set_setpoints(Some(1500), None).unwrap_err();
+        assert!(matches!(
+            err,
+            Error::VerifyFailed {
+                register: REG_V_SET,
+                wrote: 1500,
+                read: 1000
+            }
+        ));
+    }
+
+    #[test]
+    fn output_switches_and_is_idempotent() {
+        let mut dev = device();
+        dev.set_output(true).unwrap();
+        assert_eq!(dev.transport().reg(REG_OUTPUT), 1);
+        dev.set_output(true).unwrap();
+        dev.set_output(false).unwrap();
+        assert_eq!(dev.transport().reg(REG_OUTPUT), 0);
+    }
+
+    #[test]
+    fn preset_save_keeps_ovp_and_ocp() {
+        let mut mock = MockTransport::rk6006();
+        mock.load(PRESET_BASE + 12, &[100, 200, 7000, 7100]); // slot 3
+        let mut dev = Device::new(mock, LinkConfig::default());
+        let p = dev.save_preset(3).unwrap();
+        assert_eq!(
+            p,
+            Preset {
+                v_raw: 1398,
+                i_raw: 6100,
+                ovp_raw: 7000,
+                ocp_raw: 7100
+            }
+        );
+    }
+
+    #[test]
+    fn preset_listing_covers_slots_1_to_9_in_one_request() {
+        let mut mock = MockTransport::rk6006();
+        mock.load(PRESET_BASE + 4, &[330, 200, 0, 0]);
+        mock.load(PRESET_BASE + 36, &[1200, 500, 0, 0]);
+        let mut dev = Device::new(mock, LinkConfig::default());
+        let list = dev.list_presets().unwrap();
+        assert_eq!(list.len(), 9);
+        assert_eq!(list[0].0, 1);
+        assert_eq!(list[0].1.v_raw, 330);
+        assert_eq!(list[8].0, 9);
+        assert_eq!(list[8].1.v_raw, 1200);
+        assert_eq!(dev.transport().requests().len(), 1);
+    }
+
+    #[test]
+    fn preset_recall_applies_the_slot() {
+        let mut mock = MockTransport::rk6006();
+        mock.load(PRESET_BASE + 8, &[330, 200, 0, 0]); // slot 2
+        let mut dev = Device::new(mock, LinkConfig::default());
+        dev.recall_preset(2).unwrap();
+        assert_eq!(dev.setpoints().unwrap(), (330, 200));
+    }
+
+    #[test]
+    fn preset_recall_that_did_not_apply_is_an_error() {
+        let mut mock = MockTransport::rk6006();
+        mock.load(PRESET_BASE + 8, &[330, 200, 0, 0]);
+        mock.emulate_recall = false;
+        let mut dev = Device::new(mock, LinkConfig::default());
+        assert!(matches!(
+            dev.recall_preset(2),
+            Err(Error::VerifyFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn invalid_slots_send_nothing() {
+        let mut dev = device();
+        for slot in [0u8, 10] {
+            assert!(matches!(dev.read_preset(slot), Err(Error::InvalidValue(_))));
+            assert!(matches!(dev.save_preset(slot), Err(Error::InvalidValue(_))));
+            assert!(matches!(
+                dev.recall_preset(slot),
+                Err(Error::InvalidValue(_))
+            ));
+        }
+        assert!(dev.transport().requests().is_empty());
+    }
+}

@@ -1,0 +1,166 @@
+# Design
+
+## Context
+
+The repository is empty apart from OpenSpec. The hardware has already been probed (read-only):
+
+- The RK6006 shows up as a CH340 USB serial bridge (1a86:7523) at `/dev/ttyUSB0`. The bridge has no USB serial number, so its `/dev/serial/by-id` name is just `usb-1a86_USB_Serial-if00-port0`.
+- It speaks Modbus RTU at 115200 8N1, slave address 1. Function 0x03 (read holding registers) works.
+- Register 0 reads 60066. Registers 8 and 9 (1398 and 6100) matched the front panel's 13.98 V / 6.100 A, which confirms voltage is scaled by /100 and current by /1000.
+- Each request takes 73-131 ms to answer, whether it reads 1 register or 20.
+- On this machine the device node is `root:uucp 0660`, and the user is in `uucp`.
+
+The register map comes from community documentation of the RD60xx family (RD6006 etc.) and matches the RK6006 everywhere it has been checked so far.
+
+```
+reg     meaning                   scale     verified
+------  ------------------------  --------  --------
+0       model id                  -         yes (60066)
+1-2     serial (hi, lo)           -         yes (15123)
+3       firmware                  /100      yes (1.09)
+4-5     int temp C (sign, value)  1         yes (32)
+6-7     int temp F (sign, value)  1         yes (90)
+8       V set                     /100      yes
+9       I set                     /1000     yes
+10      V out                     /100      plausible (0 while off)
+11      I out                     /1000     plausible (0 while off)
+12-13   P out (hi, lo)            /100      no
+14      V in                      /100      plausible (68.34)
+15      keypad lock               -         plausible
+16      protection 0/1=OVP/2=OCP  -         no (encoding)
+17      CV=0 / CC=1               -         no (encoding)
+18      output enable             -         plausible
+19      preset recall             -         yes (write slot n; V/I setpoints follow)
+34-35   ext temp C (sign, value)  1         yes (-73 = no probe)
+38-39   Ah (hi, lo)               /1000     no (scale)
+40-41   Wh (hi, lo)               /1000     no (scale)
+80+4n   preset n: V, I, OVP, OCP  /100 etc  yes (save and recall round trip, slot 9)
+```
+
+## Goals / Non-Goals
+
+**Goals:**
+- A `riden` library that Rust automation can use directly, with a typed API and no CLI concerns.
+- A synchronous, dependency-light transport that is easy to debug against real hardware.
+- Behaviour that is fully testable without hardware, through a mock transport.
+
+**Non-Goals:**
+- Async API, network access, or a daemon (decided against: port sharing is handled by locking, see below).
+- Models other than the RK6006 in this change. The model table is built so that more can be added, but each needs its own hardware check.
+- Changing device settings beyond setpoints, output, and presets (OVP/OCP thresholds, clock, backlight, baud rate, battery mode).
+- Windows/macOS support. Nothing should be Linux-only without reason, but the locking and auto-detection are only tested on Linux.
+
+## Decisions
+
+### Cargo workspace with a library and a thin binary
+
+```
+Cargo.toml                (workspace)
+crates/riden/             library: rtu, transport, registers, models, device, error
+crates/rk6006/            binary: clap CLI, config, limits, output formatting, exit codes
+```
+
+The library knows about devices, registers, and model limits. Soft limits, config files, output formats, and exit codes belong to the binary, because they are about how a person or script uses the tool, not about the device. This keeps the library usable for automation that applies its own policy.
+
+*Alternative:* one package with `lib.rs` + `main.rs`. It is simpler at first, but makes it easy to leak CLI concerns into the API, and harder to publish the library on its own later.
+
+### Hand-rolled Modbus RTU on `serialport`
+
+Only function 0x03 (read holding registers) and 0x06 (write single register) are needed. Building the frames, CRC16 (poly 0xA001), and response validation take about 150 lines and are fully unit-testable against the captured frames from the probe (for example `01 03 00 00 00 01 84 0a` -> `01 03 02 ea a2 76 9d`).
+
+*Alternatives:* `tokio-modbus` pulls in an async runtime for a tool that sends one request at a time. `rmodbus` is a reasonable frame library, but adds little over the small part needed here. Either can replace the internal `rtu` module later without changing the API.
+
+### Transport trait as the test seam
+
+```
+trait Transport {
+    fn transact(&mut self, request: &[u8], response_len: usize) -> Result<Vec<u8>>;
+    fn lock(&mut self, timeout: Duration) -> Result<LockGuard>;
+}
+```
+
+`SerialTransport` wraps a `serialport` port that is opened with exclusive access turned **off**. `MockTransport` simulates a register file, including the device's ranges and quirks, so the unit tests can cover the safety rules, write verification, and port sharing.
+
+### Port sharing with `flock` on the device node
+
+```
+process A (watch)             process B (set -v 5)
+-----------------             --------------------
+lock  ---+
+tx/rx    | ~100 ms
+unlock --+                    lock (waits) ---+
+sleep                         read state      |
+                              check limits    | held across the whole
+lock (waits)                  write           | check-and-write sequence
+...                           read back       |
+                              unlock ---------+
+```
+
+- The lock is `flock(LOCK_EX)` on the open tty file descriptor itself. It applies to the device node's inode, so `/dev/ttyUSB0` and the by-id symlink share the same lock. No lock files are needed, and the kernel releases the lock if the process dies.
+- `flock` has no timeout, so the tool polls `LOCK_EX | LOCK_NB` every 2 ms until the lock timeout (2 s), then fails with "port busy".
+- **The `serialport` crate takes its own `flock` when it opens a port** (exclusive by default, shared with `exclusive(false)`, always non-blocking). That collides with this scheme: an open fails while another process is mid-exchange, and an idle process's shared lock would block everyone's exclusive lock. So the port is opened with `exclusive(false)`, the open is retried (every 2 ms, up to the lock timeout) while the lock is held, and the crate's shared lock is dropped right after the open. Found on hardware: with a `watch` running, a second process could not even open the port.
+- **Fairness:** a poller whose interval is shorter than the device's answer time (about 140 ms) re-locks within microseconds of unlocking, so a waiter polling every 10 ms never saw the lock free (observed: auto-detect failing with "port busy" next to `watch --interval 100ms`). Hence the 2 ms polling above and a 3 ms pause after every unlock, which costs about 2% of a request.
+- After getting the lock, the tool always flushes the serial input buffer, so stale bytes from a process that was interrupted mid-request are dropped.
+- The library offers `Device::session(|s| ...)`, which holds the lock for the whole closure. CLI commands that check and then write (`set`, `on`, `preset recall`) run inside one session. Single reads lock only for the request.
+
+*Alternatives:* exclusive open (would block `set` while `watch` runs), a daemon (rejected in exploration), lock files in `/run/lock` (stale-lock problems, and the path depends on the distro).
+
+### Timeouts and retries
+
+Response timeout is 500 ms, which is about 3.5x the slowest observed answer (the device answers back to back in about 140 ms). Each request is tried up to 3 times when it times out or gets a corrupted response. Retrying 0x06 writes is safe because writing the same value twice has the same effect as writing it once. Auto-detection probes each candidate port with the same retry policy and a shorter 300 ms timeout: a probe that gives up on the first miss would report "no device" for a device that is merely busy.
+
+### Snapshot through a single block read
+
+`status` and every `watch` sample read registers 0-41 in one request (42 registers, about 90 bytes, about 8 ms on the line). This guarantees that all values belong to the same moment, as the specs require, and costs one round trip instead of about 10. Registers 20-31 are not documented, so the tool reads them and ignores them.
+
+### Model table
+
+```
+struct Model { id: u16, name: &str, v_scale: u16, i_scale: u16, p_scale: u16, v_max: f64, i_max: f64 }
+MODELS = [ RK6006: id 60066, V /100, I /1000, P /100, 60.00 V, 6.100 A ]
+```
+
+The tool matches the exact ID. Supporting another model means adding a row after checking that model's hardware.
+
+### Setpoint arithmetic in integer units
+
+User input is converted once to device units with `round(value * scale)`. Every limit check and comparison after that uses those integers, never floats, so 3.30 V is always exactly 330. Floats are only used again when formatting output.
+
+### Write order for `set -v -i`
+
+When both setpoints change, decreases are written before increases. This way the output never passes through a state that is higher than both the old and the new setpoints. For example, going from 12 V / 0.1 A to 5 V / 2 A writes V first, so the output is never at 12 V / 2 A. The two separate 0x06 writes run inside one locked session.
+
+### Preset recall through register 19
+
+To recall a preset, the tool reads the slot (registers 80+4n), runs the safety checks on its V and I values, writes the slot number to register 19, and then reads back registers 8 and 9 to confirm they match the slot. Using the device's own recall also applies the slot's OVP and OCP values, just as the front panel does.
+
+*Fallback:* if register 19 turns out not to behave this way, `recall` writes V and I directly from the slot and prints a note that OVP and OCP were not applied. The spec allows either approach.
+
+### Remaining crate choices
+
+`clap` (derive) for arguments; `serde` + `serde_json` for JSON; `toml` with `#[serde(deny_unknown_fields)]` for the config file; `thiserror` in the library, with the binary mapping error kinds to exit codes; `jiff` for RFC 3339 timestamps with the local offset; `ctrlc` to set an atomic flag that the `watch` loop checks. CSV is written by hand, since every field is a number or a fixed word, so nothing needs quoting.
+
+### Watch timing
+
+Samples are scheduled at fixed times counted from the start (`t0 + k * interval`), not as "sleep `interval` after each sample". That way timestamps don't drift over a long log. If a sample overruns its time, the missed times are skipped, not taken in a burst.
+
+## Risks / Trade-offs
+
+- [Register map is not verified for the RK6006 beyond the registers checked so far] -> The values marked "no" above are checked on the hardware during implementation, with the output off and no load attached, and with the user's agreement before each write. The mock is updated to match what is found.
+- [Floats rounding in setpoint input] -> Values are converted to integer device units once, and limits are compared in those units.
+- [Stale bytes on the line after an interrupted process] -> Input is flushed after every lock.
+- [Advisory lock only protects instances of this tool] -> Other software (for example a Python script) writing to the same port can still interleave with it. This is documented. The CRC check plus retries limit the damage to reads.
+- [Auto-detect probes every CH340 port, which could disturb an unrelated device] -> Only 1a86:7523 ports are probed, with a single read of register 0. The tool tells you to set `--port` or a config value to skip probing.
+- [Raw write can bypass every rule] -> It requires `--force`. It is still verified by read-back.
+- [Ext-temp "no probe" detection relies on the -73 C sentinel] -> Treated as "absent" when the reading is at or below -50 C. Check with a real probe if one is available.
+
+## Migration Plan
+
+None. This is a new tool. Install with `cargo install --path crates/rk6006`.
+
+## Open Questions
+
+- Maximum voltage setpoint: is it 60.00 V or slightly more (the RD6006 allows 61 V on some firmware)? Read it from the front panel and adjust the model table if needed.
+- Encodings of registers 16 (protection) and 17 (CV/CC), and the scales of power, Ah, and Wh. Confirm during hardware checks with a load attached.
+- ~~Does writing register 19 recall a preset?~~ Yes, verified on hardware: after `preset save 9` and a different `set`, `preset recall 9` brought the setpoints back, so the main approach is used and the fallback is not needed. Whether the slot's OVP/OCP are also applied was not checked (they were equal to the current ones).
+- Observed during a no-load `on`: the mode register read `cc` while the output capacitor charged (0.009 A at 1-4 V) and `cv` once settled. The CV/CC encoding stays unverified until a load is attached.

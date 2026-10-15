@@ -1,0 +1,16 @@
+[package]
+name = "rk6006"
+description = "Command line tool for the Riden RK6006 power supply"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+riden = { path = "../riden" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+jiff.workspace = true
+ctrlc.workspace = true
+serialport.workspace = true
