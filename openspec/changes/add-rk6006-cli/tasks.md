@@ -61,6 +61,8 @@ Each write in this group is announced to the user and needs their agreement befo
 - [x] 8.4 Implement `on`/`off` with the guards; verify mock tests, then an on/off cycle on the device without a load, with the user's agreement
 - [x] 8.5 Implement `preset list/save/recall`; verify mock tests for invalid slots and refused recalls
 - [x] 8.6 Add a usage section for each command to the README; verify the examples run as written
+- [x] 8.7 Add the protection check after `on` (500 ms wait without the lock, then read registers 16-18; OVP/OCP -> exit code 9 naming it, output off without protection -> exit code 8, no wait if already on), add exit code 9 to the error mapping and the README, and make `MockTransport` clear register 16 when register 18 is set to 1; verify mock tests for a trip, a clean `on`, an output turned off without protection, and `on` while already on
+- [x] 8.8 With the user's agreement, trip OVP on the hardware as in 4.4; verify `rk6006 on` exits 9 and names OVP, and that `--json` writes a `protection_tripped` error to stderr
 
 ## 9. Watch (`rk6006`)
 

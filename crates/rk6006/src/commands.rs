@@ -1,6 +1,8 @@
 //! The device commands. Each returns what to print, so the logic can be
 //! tested against a mock device without touching stdout.
 
+use std::time::Duration;
+
 use riden::{Device, Model, Snapshot, Transport};
 use serde_json::{json, Value};
 
@@ -203,17 +205,29 @@ fn change_to_write<T: Transport>(dev: &mut Device<T>, c: &Change) -> riden::Resu
 
 // --- on / off ---------------------------------------------------------------
 
-pub fn on<T: Transport>(dev: &mut Device<T>, settings: &Settings) -> AppResult<Output> {
-    dev.session(|d| {
+/// How long `on` waits before checking that OVP or OCP has not turned the
+/// output off again. Trips were seen about 150 ms after the enable read back.
+pub const ON_SETTLE: Duration = Duration::from_millis(500);
+
+pub fn on<T: Transport>(
+    dev: &mut Device<T>,
+    settings: &Settings,
+    settle: Duration,
+) -> AppResult<Output> {
+    let was_on = dev.session(|d| {
         let snap = d.snapshot()?;
         let guard = settings
             .limits(snap.model)
             .and_then(|l| limits::check_enable(snap.model, &l, &state(&snap), settings.force));
         match guard {
-            Ok(()) => d.set_output(true).map(|()| Ok(())),
+            Ok(()) if snap.output_on => Ok(Ok(true)),
+            Ok(()) => d.set_output(true).map(|()| Ok(false)),
             Err(e) => Ok(Err(e)),
         }
     })??;
+    if !was_on {
+        dev.confirm_output_on(settle)?;
+    }
     Ok(output_state(true))
 }
 
@@ -303,7 +317,7 @@ mod tests {
     use super::*;
     use crate::error::Kind;
     use riden::mock::MockTransport;
-    use riden::{LinkConfig, PRESET_BASE, REG_I_SET, REG_OUTPUT, REG_V_SET};
+    use riden::{LinkConfig, PRESET_BASE, REG_I_SET, REG_OUTPUT, REG_PROTECTION, REG_V_SET};
 
     fn dev() -> Device<MockTransport> {
         Device::new(MockTransport::rk6006(), LinkConfig::default())
@@ -476,18 +490,62 @@ mod tests {
     #[test]
     fn on_and_off() {
         let mut d = dev();
-        assert_eq!(on(&mut d, &settings()).unwrap().json["output"], true);
+        let out = on(&mut d, &settings(), Duration::ZERO).unwrap();
+        assert_eq!(out.json["output"], true);
         assert_eq!(d.transport().reg(REG_OUTPUT), 1);
-        // Already on is not an error.
-        on(&mut d, &settings()).unwrap();
         assert_eq!(off(&mut d).unwrap().json["output"], false);
         assert_eq!(d.transport().reg(REG_OUTPUT), 0);
     }
 
     #[test]
+    fn on_clears_a_protection_left_from_an_earlier_trip() {
+        let mut mock = MockTransport::rk6006();
+        mock.set_reg(REG_PROTECTION, 1);
+        let mut d = Device::new(mock, LinkConfig::default());
+        on(&mut d, &settings(), Duration::ZERO).unwrap();
+        assert_eq!(d.transport().reg(REG_PROTECTION), 0);
+    }
+
+    #[test]
+    fn on_reports_a_protection_trip() {
+        for (code, name) in [(1, "OVP"), (2, "OCP")] {
+            let mut mock = MockTransport::rk6006();
+            mock.off_after_enable = Some(code);
+            let mut d = Device::new(mock, LinkConfig::default());
+            let e = on(&mut d, &settings(), Duration::ZERO).unwrap_err();
+            assert_eq!(e.kind, Kind::ProtectionTripped);
+            assert_eq!(e.kind.exit_code(), 9);
+            assert!(e.message.contains(name), "{}", e.message);
+            assert!(e.message.contains("output turned itself off"));
+        }
+    }
+
+    #[test]
+    fn on_reports_an_output_turned_off_without_protection() {
+        let mut mock = MockTransport::rk6006();
+        mock.off_after_enable = Some(0);
+        let mut d = Device::new(mock, LinkConfig::default());
+        let e = on(&mut d, &settings(), Duration::ZERO).unwrap_err();
+        assert_eq!(e.kind, Kind::VerifyFailed);
+    }
+
+    #[test]
+    fn on_while_already_on_neither_writes_nor_waits() {
+        let mut mock = MockTransport::rk6006();
+        mock.set_reg(REG_OUTPUT, 1);
+        mock.off_after_enable = Some(1);
+        let mut d = Device::new(mock, LinkConfig::default());
+        let start = std::time::Instant::now();
+        on(&mut d, &settings(), Duration::from_secs(5)).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(writes(&d), 0);
+        assert_eq!(d.transport().reg(REG_OUTPUT), 1);
+    }
+
+    #[test]
     fn on_refuses_a_setpoint_above_the_limit() {
         let mut d = dev(); // 13.98 V set
-        let e = on(&mut d, &limited(12.0)).unwrap_err();
+        let e = on(&mut d, &limited(12.0), Duration::ZERO).unwrap_err();
         assert_eq!(e.kind, Kind::SafetyRefused);
         assert_eq!(d.transport().reg(REG_OUTPUT), 0);
         assert_eq!(writes(&d), 0);

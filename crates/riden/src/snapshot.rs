@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::error::{Error, Result};
 use crate::model::Model;
 
@@ -20,6 +22,29 @@ pub enum Protection {
     Ovp,
     Ocp,
     Other(u16),
+}
+
+impl Protection {
+    /// Decodes register 16.
+    pub fn from_register(value: u16) -> Self {
+        match value {
+            0 => Protection::None,
+            1 => Protection::Ovp,
+            2 => Protection::Ocp,
+            other => Protection::Other(other),
+        }
+    }
+}
+
+impl fmt::Display for Protection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Protection::None => f.write_str("no protection"),
+            Protection::Ovp => f.write_str("over-voltage protection (OVP)"),
+            Protection::Ocp => f.write_str("over-current protection (OCP)"),
+            Protection::Other(code) => write!(f, "protection code {code}"),
+        }
+    }
 }
 
 /// Everything the device reports about itself, read in one request so the
@@ -87,12 +112,7 @@ impl Snapshot {
             p_out: model.raw_to_watts(pair(regs[12], regs[13])),
             v_in: model.raw_to_volts(regs[14].into()),
             keypad_locked: regs[15] != 0,
-            protection: match regs[16] {
-                0 => Protection::None,
-                1 => Protection::Ovp,
-                2 => Protection::Ocp,
-                other => Protection::Other(other),
-            },
+            protection: Protection::from_register(regs[16]),
             mode: match regs[17] {
                 0 => Mode::ConstantVoltage,
                 1 => Mode::ConstantCurrent,

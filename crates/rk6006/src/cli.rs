@@ -64,7 +64,7 @@ pub enum Command {
         #[arg(short = 'i', long, value_name = "AMPS", allow_negative_numbers = true)]
         current: Option<f64>,
     },
-    /// Turn the output on
+    /// Turn the output on and check that OVP/OCP did not turn it off again
     On,
     /// Turn the output off
     Off,

@@ -12,6 +12,7 @@ pub enum Kind {
     DeviceError,
     SafetyRefused,
     VerifyFailed,
+    ProtectionTripped,
 }
 
 impl Kind {
@@ -25,6 +26,7 @@ impl Kind {
             Kind::DeviceError => 6,
             Kind::SafetyRefused => 7,
             Kind::VerifyFailed => 8,
+            Kind::ProtectionTripped => 9,
         }
     }
 
@@ -38,6 +40,7 @@ impl Kind {
             Kind::DeviceError => "device_error",
             Kind::SafetyRefused => "safety_refused",
             Kind::VerifyFailed => "verify_failed",
+            Kind::ProtectionTripped => "protection_tripped",
         }
     }
 }
@@ -70,6 +73,7 @@ impl From<riden::Error> for AppError {
             E::NoResponse => Kind::NoResponse,
             E::Protocol(_) | E::Exception(_) | E::UnsupportedModel(_) => Kind::DeviceError,
             E::VerifyFailed { .. } => Kind::VerifyFailed,
+            E::ProtectionTripped(_) => Kind::ProtectionTripped,
             E::InvalidValue(_) => Kind::Usage,
         };
         let mut message = err.to_string();
@@ -83,6 +87,10 @@ impl From<riden::Error> for AppError {
             E::NoResponse => message.push_str(
                 " (check the port, the baud rate, and that the device's interface \
                  setting is set to USB/serial)",
+            ),
+            E::ProtectionTripped(_) => message.push_str(
+                " (check the setpoints and the load against the OVP and OCP values \
+                 on the front panel)",
             ),
             _ => {}
         }
@@ -119,6 +127,7 @@ mod tests {
             (Kind::DeviceError, 6),
             (Kind::SafetyRefused, 7),
             (Kind::VerifyFailed, 8),
+            (Kind::ProtectionTripped, 9),
         ];
         for (kind, code) in all {
             assert_eq!(kind.exit_code(), code, "{kind:?}");
@@ -141,6 +150,10 @@ mod tests {
                 read: 2
             }),
             Kind::VerifyFailed
+        );
+        assert_eq!(
+            kind(riden::Error::ProtectionTripped(riden::Protection::Ocp)),
+            Kind::ProtectionTripped
         );
         assert_eq!(kind(riden::Error::InvalidValue("x".into())), Kind::Usage);
     }

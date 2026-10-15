@@ -44,7 +44,7 @@ Registers 80-83 (group M0) are not a live view of the active settings. After `pr
 
 Registers 10-13, 17 and 38-41 were checked on unit 15133 with a 50 ohm resistor (48.8 ohm measured): at 10 V / 0.25 A set the output was CV at 10.01 V / 0.205 A / 2.05 W; lowering the current limit to 0.1 A gave CC at 4.96 V / 0.101 A. Over 3 minutes at 2.05 W, the change in Ah and Wh matched the logged current and power summed over time within 2%. Ah and Wh keep their values after the output is turned off.
 
-OVP was tripped with OVP set to 5.00 V on the panel and 6 V set: register 16 read 1 and the device turned the output off itself (register 18 = 0) about 150 ms after `on` had read back success. OCP was tripped the same way with OCP set to 0.050 A on the panel and about 0.1 A flowing (5 V into the resistor): register 16 read 2. The flag stays latched: neither `off`, a change of OVP/OCP on the panel, nor `preset recall` cleared it; only the next trip replaced it. During the voltage ramp, register 17 read 1 (CC) at 5.14 V / 0.105 A with a 0.25 A limit, as in the earlier no-load capacitor charge; the mode is only meaningful once the output has settled.
+OVP was tripped with OVP set to 5.00 V on the panel and 6 V set: register 16 read 1 and the device turned the output off itself (register 18 = 0) about 150 ms after `on` had read back success. OCP was tripped the same way with OCP set to 0.050 A on the panel and about 0.1 A flowing (5 V into the resistor): register 16 read 2. The flag stays latched: neither `off`, a change of OVP/OCP on the panel, nor `preset recall` cleared it; only the next trip replaced it, or a successful `on`, which reset it to 0. During the voltage ramp, register 17 read 1 (CC) at 5.14 V / 0.105 A with a 0.25 A limit, as in the earlier no-load capacitor charge; the mode is only meaningful once the output has settled.
 
 Registers 80-83 (M0) are written when settings change on the front panel: after OVP was set to 5.00 V there, they held the whole active state (10.00 V / 0.250 A / 5.00 V / 6.200 A). Register 19 keeps the last recalled slot.
 
@@ -148,6 +148,14 @@ When both setpoints change, decreases are written before increases. This way the
 To recall a preset, the tool reads the slot (registers 80+4n), runs the safety checks on its V and I values, writes the slot number to register 19, and then reads back registers 8 and 9 to confirm they match the slot. Using the device's own recall also applies the slot's OVP and OCP values, just as the front panel does (confirmed on hardware, see Open Questions).
 
 *Fallback:* if register 19 turns out not to behave this way, `recall` writes V and I directly from the slot and prints a note that OVP and OCP were not applied. The spec allows either approach.
+
+### Protection check after `on`
+
+The device turns the output off by itself when OVP or OCP trips, and on hardware this happened about 150 ms after `on` had read back a successful enable. So `on` waits 500 ms after the read-back and then reads registers 16-18 once more. The lock is released during the wait, so a running `watch` keeps sampling. Enabling the output clears register 16, and a trip sets it and clears register 18, so a non-zero register 16 after the wait belongs to this `on` and not to an earlier trip. Register 18 at 0 with register 16 at 0 means something else turned the output off (for example the panel's ON/OFF button), and is reported as a failed write verification. When the output was already on, `on` writes nothing and does not wait.
+
+The library offers this as a separate call that takes the wait time, not inside `set_output`, so automation that does not want the wait is not slowed down and tests can pass zero. A trip is a library error (`ProtectionTripped(Protection)`), which the binary maps to exit code 9.
+
+500 ms is about twice the slowest trip observed. A trip that happens later, for example when a load is connected afterwards, is not caught; `watch` and `status` show the protection state for that. Only `on` checks: a `set` or `preset recall` on a live output can also trip (raising the voltage with `--force`, or recalling a slot with a lower OVP or OCP), but that is out of scope here.
 
 ### Remaining crate choices
 

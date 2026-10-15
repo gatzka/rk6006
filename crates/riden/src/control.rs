@@ -5,12 +5,18 @@
 //! is the caller's business; this module only refuses what the hardware
 //! cannot do.
 
+use std::thread;
+use std::time::Duration;
+
 use crate::device::Device;
 use crate::error::{Error, Result};
+use crate::snapshot::Protection;
 use crate::transport::Transport;
 
 pub const REG_V_SET: u16 = 8;
 pub const REG_I_SET: u16 = 9;
+/// Protection state; registers 17 and 18 (CV/CC, output) follow it.
+pub const REG_PROTECTION: u16 = 16;
 pub const REG_OUTPUT: u16 = 18;
 /// Writing a slot number here recalls that preset.
 pub const REG_PRESET_RECALL: u16 = 19;
@@ -18,7 +24,8 @@ pub const REG_PRESET_RECALL: u16 = 19;
 /// voltage, current, OVP, OCP.
 pub const PRESET_BASE: u16 = 80;
 
-/// Usable preset slots. Slot 0 mirrors the active settings and is left alone.
+/// Usable preset slots. Slot 0 holds the settings last made on the front
+/// panel and is left alone.
 pub const PRESET_SLOTS: std::ops::RangeInclusive<u8> = 1..=9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +90,34 @@ impl<T: Transport> Device<T> {
     /// Turns the output on or off. Asking for the current state is fine.
     pub fn set_output(&mut self, on: bool) -> Result<()> {
         self.write_register_verified(REG_OUTPUT, u16::from(on))
+    }
+
+    /// Waits `settle`, then checks that an output just turned on is still on.
+    ///
+    /// When OVP or OCP trips, the device turns the output off by itself, which
+    /// can happen after the enable has already read back fine. Turning the
+    /// output on clears the protection register, so a protection reported
+    /// here tripped since then. Call this outside a session: the lock is not
+    /// held while waiting.
+    ///
+    /// Fails with [`Error::ProtectionTripped`] if a protection turned the
+    /// output off, or [`Error::VerifyFailed`] if something else did (for
+    /// example the front panel's button).
+    pub fn confirm_output_on(&mut self, settle: Duration) -> Result<()> {
+        thread::sleep(settle);
+        let regs = self.read_registers(REG_PROTECTION, 3)?;
+        let (protection, output) = (regs[0], regs[2]);
+        if output != 0 {
+            return Ok(());
+        }
+        match Protection::from_register(protection) {
+            Protection::None => Err(Error::VerifyFailed {
+                register: REG_OUTPUT,
+                wrote: 1,
+                read: output,
+            }),
+            tripped => Err(Error::ProtectionTripped(tripped)),
+        }
     }
 
     pub fn read_preset(&mut self, slot: u8) -> Result<Preset> {
@@ -260,6 +295,49 @@ mod tests {
         dev.set_output(true).unwrap();
         dev.set_output(false).unwrap();
         assert_eq!(dev.transport().reg(REG_OUTPUT), 0);
+    }
+
+    #[test]
+    fn output_on_clears_a_latched_protection() {
+        let mut mock = MockTransport::rk6006();
+        mock.set_reg(REG_PROTECTION, 2);
+        let mut dev = Device::new(mock, LinkConfig::default());
+        dev.set_output(true).unwrap();
+        dev.confirm_output_on(Duration::ZERO).unwrap();
+        assert_eq!(dev.transport().reg(REG_PROTECTION), 0);
+    }
+
+    #[test]
+    fn confirm_reports_a_trip_after_the_read_back() {
+        for (code, expected) in [(1, Protection::Ovp), (2, Protection::Ocp)] {
+            let mut mock = MockTransport::rk6006();
+            mock.off_after_enable = Some(code);
+            let mut dev = Device::new(mock, LinkConfig::default());
+            dev.set_output(true).unwrap();
+            let err = dev.confirm_output_on(Duration::ZERO).unwrap_err();
+            assert!(
+                matches!(err, Error::ProtectionTripped(p) if p == expected),
+                "{err}"
+            );
+            assert_eq!(dev.transport().reg(REG_OUTPUT), 0);
+        }
+    }
+
+    #[test]
+    fn confirm_reports_an_output_turned_off_otherwise() {
+        let mut mock = MockTransport::rk6006();
+        mock.off_after_enable = Some(0);
+        let mut dev = Device::new(mock, LinkConfig::default());
+        dev.set_output(true).unwrap();
+        let err = dev.confirm_output_on(Duration::ZERO).unwrap_err();
+        assert!(matches!(
+            err,
+            Error::VerifyFailed {
+                register: REG_OUTPUT,
+                wrote: 1,
+                read: 0
+            }
+        ));
     }
 
     #[test]

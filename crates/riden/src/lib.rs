@@ -87,7 +87,8 @@ mod transport;
 pub mod rtu;
 
 pub use control::{
-    Preset, PRESET_BASE, PRESET_SLOTS, REG_I_SET, REG_OUTPUT, REG_PRESET_RECALL, REG_V_SET,
+    Preset, PRESET_BASE, PRESET_SLOTS, REG_I_SET, REG_OUTPUT, REG_PRESET_RECALL, REG_PROTECTION,
+    REG_V_SET,
 };
 pub use device::{Device, DeviceInfo, LinkConfig, DEFAULT_ADDRESS, DEFAULT_BAUD};
 pub use error::{Error, Result};

@@ -115,6 +115,19 @@ Turns the output on or off. Asking for the state it is already in is not an
 error. `on` first checks the active setpoints against the soft limits (they
 may have been changed on the front panel); `off` is never blocked.
 
+The device's own OVP and OCP can switch the output off again as soon as the
+voltage rises or current flows. So after turning the output on, `on` waits
+500 ms and checks that it is still on. If a protection tripped, `on` names it
+and exits with code 9; if the output went off for another reason, it exits
+with code 8.
+
+```console
+$ rk6006 on            # with 6.00 V set and OVP at 5.00 V on the front panel
+error: the output turned itself off: over-voltage protection (OVP) tripped (check the setpoints and the load against the OVP and OCP values on the front panel)
+$ echo $?
+9
+```
+
 ### `preset list | save <slot> | recall <slot>`
 
 Slots 1 to 9. `save` stores the active voltage and current and leaves the
@@ -244,3 +257,4 @@ stderr; with `--json` they are one object such as
 | 6 | device or protocol error (bad CRC, Modbus exception, unsupported model) |
 | 7 | refused by a safety limit |
 | 8 | write verification failed (value read back differs) |
+| 9 | the output protection (OVP or OCP) tripped right after `on` |
