@@ -159,6 +159,26 @@ mod tests {
     }
 
     #[test]
+    fn decodes_rk6006_under_load() {
+        // Captured on unit 15133 with a 50 ohm resistor: 10 V / 0.25 A set
+        // (CV), then the current limit lowered to 0.1 A (CC).
+        let mut m = MockTransport::rk6006();
+        m.load(8, &[1000, 250, 1001, 205, 0, 205, 6812, 1, 0, 0, 1]);
+        m.load(38, &[0, 11, 0, 110]);
+        let s = Snapshot::decode(&regs_from_mock(&mut m)).unwrap();
+        assert_eq!((s.v_out, s.i_out, s.p_out), (10.01, 0.205, 2.05));
+        assert_eq!(s.mode, Mode::ConstantVoltage);
+        assert!(s.output_on && s.keypad_locked);
+        assert_eq!((s.ah, s.wh), (0.011, 0.11));
+
+        m.load(9, &[100, 496, 101, 0, 50]);
+        m.load(17, &[1]);
+        let s = Snapshot::decode(&regs_from_mock(&mut m)).unwrap();
+        assert_eq!((s.v_out, s.i_out, s.p_out), (4.96, 0.101, 0.5));
+        assert_eq!(s.mode, Mode::ConstantCurrent);
+    }
+
+    #[test]
     fn short_block_is_an_error() {
         assert!(Snapshot::decode(&[60066; 10]).is_err());
     }

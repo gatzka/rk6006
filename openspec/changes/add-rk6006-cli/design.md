@@ -9,6 +9,7 @@ The repository is empty apart from OpenSpec. The hardware has already been probe
 - Register 0 reads 60066. Registers 8 and 9 (1398 and 6100) matched the front panel's 13.98 V / 6.100 A, which confirms voltage is scaled by /100 and current by /1000.
 - Each request takes 73-131 ms to answer, whether it reads 1 register or 20.
 - On this machine the device node is `root:uucp 0660`, and the user is in `uucp`.
+- Two RK6006 units have been used, both with firmware 1.09: serial 15123 (the first probe; the captured dumps and test fixtures come from it) and serial 15133 (the later checks, on `/dev/ttyUSB1` next to an FTDI adapter on `/dev/ttyUSB0`).
 
 The register map comes from community documentation of the RD60xx family (RD6006 etc.) and matches the RK6006 everywhere it has been checked so far.
 
@@ -22,20 +23,26 @@ reg     meaning                   scale     verified
 6-7     int temp F (sign, value)  1         yes (90)
 8       V set                     /100      yes
 9       I set                     /1000     yes
-10      V out                     /100      plausible (0 while off)
-11      I out                     /1000     plausible (0 while off)
-12-13   P out (hi, lo)            /100      no
+10      V out                     /100      yes (10.01 V into 48.8 ohm)
+11      I out                     /1000     yes (0.205 A)
+12-13   P out (hi, lo)            /100      yes (205 = 2.05 W = V x I)
 14      V in                      /100      plausible (68.34)
 15      keypad lock               -         plausible
 16      protection 0/1=OVP/2=OCP  -         no (encoding)
-17      CV=0 / CC=1               -         no (encoding)
+17      CV=0 / CC=1               -         yes (1 at 4.96 V out, 10 V set)
 18      output enable             -         plausible
 19      preset recall             -         yes (write slot n; V/I setpoints follow)
+55-62   unknown (calibration?)    -         not used
 34-35   ext temp C (sign, value)  1         yes (-73 = no probe)
-38-39   Ah (hi, lo)               /1000     no (scale)
-40-41   Wh (hi, lo)               /1000     no (scale)
+38-39   Ah (hi, lo)               /1000     yes (3 min: 0.010 vs 0.0102 from I)
+40-41   Wh (hi, lo)               /1000     yes (3 min: 0.102 vs 0.1022 from P)
+80-83   M0: V, I, OVP, OCP        /100 etc  stored only (see below)
 80+4n   preset n: V, I, OVP, OCP  /100 etc  yes (save and recall round trip, slot 9)
 ```
+
+Registers 80-83 (group M0) are not a live view of the active settings. After `preset recall 1` and a `set` on unit 15133, registers 8-9 followed each time, but 80-83 kept 24.00 V / 5.000 A / OVP 61.93 V / OCP 6.200 A, and no other register in 0-119 changed. So the active OVP and OCP cannot be read over Modbus.
+
+Registers 10-13, 17 and 38-41 were checked on unit 15133 with a 50 ohm resistor (48.8 ohm measured): at 10 V / 0.25 A set the output was CV at 10.01 V / 0.205 A / 2.05 W; lowering the current limit to 0.1 A gave CC at 4.96 V / 0.101 A. Over 3 minutes at 2.05 W, the change in Ah and Wh matched the logged current and power summed over time within 2%. Ah and Wh keep their values after the output is turned off.
 
 ## Goals / Non-Goals
 
@@ -109,6 +116,8 @@ lock (waits)                  write           | check-and-write sequence
 
 Response timeout is 500 ms, which is about 3.5x the slowest observed answer (the device answers back to back in about 140 ms). Each request is tried up to 3 times when it times out or gets a corrupted response. Retrying 0x06 writes is safe because writing the same value twice has the same effect as writing it once. Auto-detection probes each candidate port with the same retry policy and a shorter 300 ms timeout: a probe that gives up on the first miss would report "no device" for a device that is merely busy.
 
+Observed on unit 15133: in about 1 of 30 runs, the first request after opening the port goes unanswered and is retried, so that command takes about 580 ms instead of about 150 ms. In `watch`, this skips the first sample time. After that, 150 samples at 100 ms intervals needed no retry.
+
 ### Snapshot through a single block read
 
 `status` and every `watch` sample read registers 0-41 in one request (42 registers, about 90 bytes, about 8 ms on the line). This guarantees that all values belong to the same moment, as the specs require, and costs one round trip instead of about 10. Registers 20-31 are not documented, so the tool reads them and ignores them.
@@ -161,6 +170,6 @@ None. This is a new tool. Install with `cargo install --path crates/rk6006`.
 ## Open Questions
 
 - Maximum voltage setpoint: is it 60.00 V or slightly more (the RD6006 allows 61 V on some firmware)? Read it from the front panel and adjust the model table if needed.
-- Encodings of registers 16 (protection) and 17 (CV/CC), and the scales of power, Ah, and Wh. Confirm during hardware checks with a load attached.
-- ~~Does writing register 19 recall a preset?~~ Yes, verified on hardware: after `preset save 9` and a different `set`, `preset recall 9` brought the setpoints back, so the main approach is used and the fallback is not needed. Whether the slot's OVP/OCP are also applied was not checked (they were equal to the current ones).
-- Observed during a no-load `on`: the mode register read `cc` while the output capacitor charged (0.009 A at 1-4 V) and `cv` once settled. The CV/CC encoding stays unverified until a load is attached.
+- Encoding of register 16 (protection). The CV/CC encoding and the power, Ah, and Wh scales are confirmed (see the register table).
+- ~~Does writing register 19 recall a preset?~~ Yes, verified on hardware: after `preset save 9` and a different `set`, `preset recall 9` brought the setpoints back, so the main approach is used and the fallback is not needed. Whether the slot's OVP/OCP are also applied cannot be seen over Modbus (registers 80-83 do not follow, see the register table); it has to be checked on the front panel.
+- Observed during a no-load `on`: the mode register read `cc` while the output capacitor charged (0.009 A at 1-4 V) and `cv` once settled. With the encoding now confirmed under load, this reads as a short current-limited start.

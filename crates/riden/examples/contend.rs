@@ -1,15 +1,16 @@
 //! Read-only: polls like `watch` and reports how many requests needed a
 //! retry, to be run next to other users of the port.
-//! `cargo run -p riden --example contend -- /dev/ttyUSB0`
+//! `cargo run -p riden --example contend -- <port>`
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use riden::{Device, LinkConfig};
 
 fn main() -> riden::Result<()> {
-    let port = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "/dev/ttyUSB0".into());
+    let Some(port) = std::env::args().nth(1) else {
+        eprintln!("usage: cargo run -p riden --example contend -- <port>");
+        std::process::exit(2);
+    };
     let mut dev = Device::open(&port, LinkConfig::default())?;
     let start = Instant::now();
     let (mut ok, mut failed, mut slowest) = (0, 0, Duration::ZERO);

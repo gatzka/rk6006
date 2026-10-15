@@ -25,7 +25,7 @@
 Each write in this group is announced to the user and needs their agreement before it runs. The output stays off and no load is attached unless the user sets one up.
 
 - [ ] 4.1 Check the maximum voltage and current setpoints on the front panel and fix the model table; verify the table matches what the panel allows
-- [ ] 4.2 With a load attached and the user's agreement, check the scale of power (regs 12-13), the CV/CC encoding (reg 17), and the Ah/Wh scales (regs 38-41); verify the decoded values match the front panel, and update the design.md register table
+- [x] 4.2 With a load attached and the user's agreement, check the scale of power (regs 12-13), the CV/CC encoding (reg 17), and the Ah/Wh scales (regs 38-41); verify the decoded values match the front panel, and update the design.md register table
 - [x] 4.3 Check the preset layout (regs 80+4n) and whether writing register 19 recalls a preset; verify the result is recorded in design.md, choosing between the main recall approach and the fallback
 - [ ] 4.4 If possible, trigger OVP safely (low threshold, no load) to check the protection encoding (reg 16); verify the encoding is recorded, or note it as unverified
 - [ ] 4.5 Update `MockTransport` to match every finding above; verify the existing tests still pass
@@ -60,7 +60,7 @@ Each write in this group is announced to the user and needs their agreement befo
 - [x] 8.3 Implement `set` (rounding, all-or-nothing, guards, read-back, JSON result) in one session; verify mock-backed tests for each scenario in `specs/power-control/spec.md`, then `set -v 5` on the device with the output off
 - [x] 8.4 Implement `on`/`off` with the guards; verify mock tests, then an on/off cycle on the device without a load, with the user's agreement
 - [x] 8.5 Implement `preset list/save/recall`; verify mock tests for invalid slots and refused recalls
-- [ ] 8.6 Add a usage section for each command to the README; verify the examples run as written
+- [x] 8.6 Add a usage section for each command to the README; verify the examples run as written
 
 ## 9. Watch (`rk6006`)
 

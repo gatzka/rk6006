@@ -71,7 +71,7 @@ effective soft limits with where each one came from.
 ```console
 $ rk6006 info
 Model          RK6006 (id 60066)
-Serial         15123
+Serial         15133
 Firmware       1.09
 Port           /dev/ttyUSB0 (115200 baud, address 1)
 Voltage limit  60.00 V (from model hard limit)
@@ -150,7 +150,9 @@ row `watch` exits with that error's exit code. Ctrl-C ends it cleanly with
 exit code 0, and so does a closed pipe (`| head`).
 
 The device needs about 140 ms to answer, so an interval below that simply
-samples as fast as the device allows. Other commands can run alongside:
+samples as fast as the device allows. Now and then the device does not answer
+the first request after the port is opened; the retry costs a 500 ms timeout,
+and `watch` then skips its first sample time. Other commands can run alongside:
 
 ```sh
 rk6006 watch --format csv > log.csv &
@@ -217,6 +219,7 @@ Raising the voltage of a live output is refused the same way:
 
 ```console
 $ rk6006 on
+output on
 $ rk6006 set -v 6                # while 5.00 V is set and the output is on
 error: the output is on; raising the voltage from 5.00 V to 6.00 V is refused (lower it, turn the output off first, or use --force to override)
 ```
