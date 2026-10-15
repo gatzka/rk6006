@@ -46,6 +46,9 @@ pub struct MockTransport {
     /// output is on), register
     /// 18 drops to 0 and register 16 takes this value (1 OVP, 2 OCP, or 0 as
     /// if the front panel's button had been pressed).
+    ///
+    /// One-shot: the field is cleared when the trip fires, so a later enable
+    /// succeeds unless a test sets it again.
     pub off_after_enable: Option<u16>,
     /// Reads of register 18 that still see the output on: 1 (the default)
     /// lets the enable's own read-back pass, 0 trips before it.

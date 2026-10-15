@@ -163,15 +163,21 @@ pub fn check_set_args(voltage: Option<f64>, current: Option<f64>) -> AppResult<(
 
 fn setpoint_output<T: Transport>(dev: &mut Device<T>, model: &Model) -> AppResult<Output> {
     let (v, i) = dev.setpoints()?;
-    let (v, i) = (model.raw_to_volts(v.into()), model.raw_to_amps(i.into()));
-    Ok(Output {
+    Ok(setpoint_text(
+        model.raw_to_volts(v.into()),
+        model.raw_to_amps(i.into()),
+    ))
+}
+
+fn setpoint_text(v: f64, i: f64) -> Output {
+    Output {
         human: format!(
             "voltage setpoint {}\ncurrent setpoint {}",
             volts(v),
             amps(i)
         ),
         json: json!({ "voltage_set": v, "current_set": i }),
-    })
+    }
 }
 
 pub fn set<T: Transport>(
@@ -346,7 +352,7 @@ pub fn preset_recall<T: Transport>(
     settings: &Settings,
     slot: u8,
 ) -> AppResult<Output> {
-    let (model, was_on) = dev.session(|d| {
+    dev.session(|d| {
         let snap = d.snapshot()?;
         let preset = d.read_preset(slot)?;
         let change = Change {
@@ -356,24 +362,30 @@ pub fn preset_recall<T: Transport>(
         let guard = settings.limits(snap.model).and_then(|l| {
             limits::check_change(snap.model, &l, &state(&snap), &change, settings.force)
         });
-        match guard {
-            Ok(()) => d
-                .recall_preset(slot)
-                .map(|()| Ok((snap.model, snap.output_on))),
-            Err(e) => Ok(Err(e)),
+        if let Err(e) = guard {
+            return Ok(Err(e));
         }
-    })??;
-    let mut out = setpoint_output(dev, model)?;
-    if was_on {
-        // The device switches the output off on every recall (seen on
-        // hardware); there is no trip to wait for. Say what it did, as read.
-        let on = dev.snapshot()?.output_on;
-        if !on {
-            out.human.push_str("\nthe device turned the output off");
+        d.recall_preset(slot)?;
+        // One read for the setpoints and the output state, so they belong to
+        // the same moment. The recall is done; a failure here must say so.
+        let after = match d.snapshot() {
+            Ok(after) => after,
+            Err(e) => {
+                let what = format!("preset M{slot} was recalled");
+                return Ok(Err(after_check_error(e, &what, false)));
+            }
+        };
+        let mut out = setpoint_text(after.v_set, after.i_set);
+        if snap.output_on {
+            // The device switches the output off on every recall (seen on
+            // hardware); there is no trip to wait for. Say what it did, as read.
+            if !after.output_on {
+                out.human.push_str("\nthe device turned the output off");
+            }
+            out.json["output"] = json!(after.output_on);
         }
-        out.json["output"] = json!(on);
-    }
-    Ok(out)
+        Ok(Ok(out))
+    })?
 }
 
 #[cfg(test)]
@@ -724,6 +736,17 @@ mod tests {
         let out = preset_recall(&mut d, &settings(), 3).unwrap();
         assert!(out.json.get("output").is_none());
         assert!(!out.human.contains("output"), "{}", out.human);
+    }
+
+    #[test]
+    fn a_failed_read_after_a_recall_says_the_preset_was_recalled() {
+        let e = after_check_error(riden::Error::NoResponse, "preset M3 was recalled", false);
+        assert_eq!(e.kind, Kind::NoResponse);
+        assert!(
+            e.message.contains("preset M3 was recalled"),
+            "{}",
+            e.message
+        );
     }
 
     #[test]
