@@ -112,18 +112,29 @@ fn open_port(
     response_timeout: Duration,
     lock_timeout: Duration,
 ) -> Result<Port> {
+    use crate::win::{after_failed_open, port_in_use, Next};
+
     let deadline = Instant::now() + lock_timeout;
+    let mut retried_when_free = false;
     loop {
-        match builder(path, baud, response_timeout).open_native() {
+        let err = match builder(path, baud, response_timeout).open_native() {
             Ok(port) => return Ok(port),
-            Err(e) if !crate::win::port_in_use(path) => {
+            Err(e) => e,
+        };
+        let expired = Instant::now() >= deadline;
+        match after_failed_open(port_in_use(path), retried_when_free, expired) {
+            Next::Wait => {
+                retried_when_free = false;
+                thread::sleep(LOCK_POLL);
+            }
+            Next::RetryNow => retried_when_free = true,
+            Next::Busy => return Err(Error::Busy(lock_timeout)),
+            Next::Fail => {
                 return Err(Error::Open {
                     port: path.to_string(),
-                    source: e.into(),
+                    source: err.into(),
                 });
             }
-            Err(_) if Instant::now() >= deadline => return Err(Error::Busy(lock_timeout)),
-            Err(_) => thread::sleep(LOCK_POLL),
         }
     }
 }
