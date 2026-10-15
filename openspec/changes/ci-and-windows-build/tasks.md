@@ -34,7 +34,7 @@
 
 ## 7. Manual check on Windows (user's call)
 
-- [ ] 7.1 Only if the user wants it and has a Windows machine with the RK6006 attached. Read-only checks first: auto-detection finds the supply; `status` and `raw read 0` work with `--port COMx`; `status` started while `watch` runs exits 4 after about 2 s and `watch` keeps running; a loop of `status` in two terminals takes turns. A `set` only with the user's agreement and within the hardware test limits. Verify by recording the outcomes in the pull request.
+- [ ] 7.1 **Skipped by the user; not done.** Talking to a real supply from Windows has not been verified, and the README says so. Original task: only if the user wants it and has a Windows machine with the RK6006 attached. Read-only checks first: auto-detection finds the supply; `status` and `raw read 0` work with `--port COMx`; `status` started while `watch` runs exits 4 after about 2 s and `watch` keeps running; a loop of `status` in two terminals takes turns. A `set` only with the user's agreement and within the hardware test limits. Verify by recording the outcomes in the pull request.
 
 ## Workflow follow-up
 
