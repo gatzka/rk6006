@@ -56,7 +56,7 @@ Each write in this group is announced to the user and needs their agreement befo
 ## 8. Commands (`rk6006`)
 
 - [x] 8.1 Implement `info` (including the effective limits and their sources) with human and JSON output; verify against the device
-- [ ] 8.2 Implement `status` with human and JSON output, showing ext temp as absent; verify the output matches the front panel
+- [x] 8.2 Implement `status` with human and JSON output, showing ext temp as absent; verify the output matches the front panel
 - [x] 8.3 Implement `set` (rounding, all-or-nothing, guards, read-back, JSON result) in one session; verify mock-backed tests for each scenario in `specs/power-control/spec.md`, then `set -v 5` on the device with the output off
 - [x] 8.4 Implement `on`/`off` with the guards; verify mock tests, then an on/off cycle on the device without a load, with the user's agreement
 - [x] 8.5 Implement `preset list/save/recall`; verify mock tests for invalid slots and refused recalls
