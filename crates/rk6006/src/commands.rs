@@ -206,7 +206,8 @@ fn change_to_write<T: Transport>(dev: &mut Device<T>, c: &Change) -> riden::Resu
 // --- on / off ---------------------------------------------------------------
 
 /// How long `on` waits before checking that OVP or OCP has not turned the
-/// output off again. Trips were seen about 150 ms after the enable read back.
+/// output off again. On hardware, trips came within 150-300 ms of the
+/// enable's read-back.
 pub const ON_SETTLE: Duration = Duration::from_millis(500);
 
 pub fn on<T: Transport>(
@@ -226,9 +227,25 @@ pub fn on<T: Transport>(
         }
     })??;
     if !was_on {
-        dev.confirm_output_on(settle)?;
+        dev.confirm_output_on(settle).map_err(after_enable_error)?;
     }
     Ok(output_state(true))
+}
+
+/// A failed check after the enable. When the check itself could not be made
+/// (busy port, no answer), the output was on when last read, and a script
+/// must not take the error for "output not enabled".
+fn after_enable_error(err: riden::Error) -> AppError {
+    let unknown = !matches!(
+        err,
+        riden::Error::ProtectionTripped(_) | riden::Error::OutputTurnedOff
+    );
+    let mut app = AppError::from(err);
+    if unknown {
+        app.message
+            .push_str("; the output was turned on, but whether it is still on could not be read");
+    }
+    app
 }
 
 pub fn off<T: Transport>(dev: &mut Device<T>) -> AppResult<Output> {
@@ -385,6 +402,21 @@ mod tests {
     // --- set ------------------------------------------------------------------
 
     #[test]
+    fn set_accepts_the_hard_limit_itself() {
+        let mut d = dev();
+        set(&mut d, &settings(), Some(61.0), Some(6.1)).unwrap();
+        assert_eq!(d.transport().reg(REG_V_SET), 6100);
+        assert_eq!(d.transport().reg(REG_I_SET), 6100);
+        let forced = Settings {
+            force: true,
+            ..settings()
+        };
+        let e = set(&mut d, &forced, Some(61.01), None).unwrap_err();
+        assert_eq!(e.kind, Kind::SafetyRefused);
+        assert!(e.message.contains("61.00 V"), "{}", e.message);
+    }
+
+    #[test]
     fn set_both() {
         let mut d = dev();
         let out = set(&mut d, &settings(), Some(12.0), Some(1.5)).unwrap();
@@ -508,15 +540,19 @@ mod tests {
 
     #[test]
     fn on_reports_a_protection_trip() {
-        for (code, name) in [(1, "OVP"), (2, "OCP")] {
-            let mut mock = MockTransport::rk6006();
-            mock.off_after_enable = Some(code);
-            let mut d = Device::new(mock, LinkConfig::default());
-            let e = on(&mut d, &settings(), Duration::ZERO).unwrap_err();
-            assert_eq!(e.kind, Kind::ProtectionTripped);
-            assert_eq!(e.kind.exit_code(), 9);
-            assert!(e.message.contains(name), "{}", e.message);
-            assert!(e.message.contains("output turned itself off"));
+        // Tripping after the enable's read-back, and before it.
+        for reads in [1, 0] {
+            for (code, name) in [(1, "OVP"), (2, "OCP")] {
+                let mut mock = MockTransport::rk6006();
+                mock.off_after_enable = Some(code);
+                mock.off_after_reads = reads;
+                let mut d = Device::new(mock, LinkConfig::default());
+                let e = on(&mut d, &settings(), Duration::ZERO).unwrap_err();
+                assert_eq!(e.kind, Kind::ProtectionTripped);
+                assert_eq!(e.kind.exit_code(), 9);
+                assert!(e.message.contains(name), "{}", e.message);
+                assert!(e.message.contains("output turned itself off"));
+            }
         }
     }
 
@@ -527,6 +563,27 @@ mod tests {
         let mut d = Device::new(mock, LinkConfig::default());
         let e = on(&mut d, &settings(), Duration::ZERO).unwrap_err();
         assert_eq!(e.kind, Kind::VerifyFailed);
+        assert!(e.message.contains("turned off again"), "{}", e.message);
+    }
+
+    #[test]
+    fn a_failed_check_after_the_enable_says_the_output_was_turned_on() {
+        let e = after_enable_error(riden::Error::NoResponse);
+        assert_eq!(e.kind, Kind::NoResponse);
+        assert!(e.message.contains("output was turned on"), "{}", e.message);
+        let e = after_enable_error(riden::Error::ProtectionTripped(riden::Protection::Ovp));
+        assert!(!e.message.contains("output was turned on"), "{}", e.message);
+    }
+
+    #[test]
+    fn on_refused_on_a_live_output_says_it_is_on() {
+        let mut mock = MockTransport::rk6006(); // 13.98 V set
+        mock.set_reg(REG_OUTPUT, 1);
+        let mut d = Device::new(mock, LinkConfig::default());
+        let e = on(&mut d, &limited(12.0), Duration::ZERO).unwrap_err();
+        assert_eq!(e.kind, Kind::SafetyRefused);
+        assert!(e.message.contains("already on"), "{}", e.message);
+        assert_eq!(writes(&d), 0);
     }
 
     #[test]

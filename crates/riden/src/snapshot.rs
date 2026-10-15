@@ -121,7 +121,8 @@ impl Snapshot {
             output_on: regs[18] != 0,
             int_temp_c: signed(regs[4], regs[5]),
             ext_temp_c: (ext > EXT_TEMP_ABSENT_AT_OR_BELOW).then_some(ext),
-            // Scale of the accumulators is not verified yet (see design.md).
+            // Both /1000, checked on hardware against the logged current and
+            // power summed over time (see design.md).
             ah: f64::from(pair(regs[38], regs[39])) / 1000.0,
             wh: f64::from(pair(regs[40], regs[41])) / 1000.0,
         })

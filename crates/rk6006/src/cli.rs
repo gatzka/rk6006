@@ -10,7 +10,8 @@ use clap::{Parser, Subcommand, ValueEnum};
     about = "Control a Riden RK6006 power supply over USB serial",
     after_help = "Exit codes: 0 ok, 1 internal error, 2 usage/config error, 3 device not found \
                   or port cannot be opened, 4 port busy, 5 no response, 6 device/protocol \
-                  error, 7 refused by a safety limit, 8 write verification failed."
+                  error, 7 refused by a safety limit, 8 write verification failed, 9 output \
+                  protection (OVP/OCP) tripped."
 )]
 pub struct Cli {
     /// Serial port (default: auto-detect a CH340 that answers as a Riden)

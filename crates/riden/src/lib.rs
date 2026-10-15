@@ -49,7 +49,11 @@
 //! * [`Device::set_setpoints`] writes decreases before increases, so the
 //!   output never passes through a state above both old and new values. It
 //!   refuses values above the model's hard limits.
-//! * [`Device::set_output`] is idempotent.
+//! * [`Device::set_output`] is idempotent. Turning the output on and reading
+//!   it back is not the end of it: the device's OVP or OCP can switch the
+//!   output off again within a few hundred milliseconds. Call
+//!   [`Device::confirm_output_on`] afterwards (outside a session) to catch
+//!   that as [`Error::ProtectionTripped`].
 //! * [`Device::save_preset`] stores the active voltage and current in a slot
 //!   (1-9) and leaves its OVP and OCP alone; [`Device::recall_preset`] uses
 //!   the device's own recall, so a recalled slot takes effect at once, even

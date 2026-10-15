@@ -39,11 +39,14 @@ pub struct MockTransport {
     /// Writing slot `n` to register 19 copies preset `n` into registers 8
     /// and 9, as the device does (registers 80-83 stay as they are).
     pub emulate_recall: bool,
-    /// Simulates the output switching itself off right after an enable has
-    /// read back as on: the next read that covers register 18 sees it at 0
-    /// and register 16 at this value (1 OVP, 2 OCP, or 0 as if the front
-    /// panel's button had been pressed).
+    /// Simulates the output switching itself off right after an enable:
+    /// once `off_after_reads` reads of register 18 have seen it on, register
+    /// 18 drops to 0 and register 16 takes this value (1 OVP, 2 OCP, or 0 as
+    /// if the front panel's button had been pressed).
     pub off_after_enable: Option<u16>,
+    /// Reads of register 18 that still see the output on: 1 (the default)
+    /// lets the enable's own read-back pass, 0 trips before it.
+    pub off_after_reads: u8,
     /// Reads covering register 18 left before `off_after_enable` applies.
     off_countdown: Option<u8>,
 }
@@ -59,6 +62,7 @@ impl Default for MockTransport {
             busy: false,
             emulate_recall: true,
             off_after_enable: None,
+            off_after_reads: 1,
             off_countdown: None,
         }
     }
@@ -165,7 +169,7 @@ impl MockTransport {
                     // Enabling the output clears the protection flag.
                     self.regs.insert(16, 0);
                     if self.off_after_enable.is_some() {
-                        self.off_countdown = Some(1);
+                        self.off_countdown = Some(self.off_after_reads);
                     }
                 }
                 if register == 19 && self.emulate_recall && (1..=9).contains(&value) {

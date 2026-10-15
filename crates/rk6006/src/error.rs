@@ -72,7 +72,7 @@ impl From<riden::Error> for AppError {
             E::Busy(_) => Kind::PortBusy,
             E::NoResponse => Kind::NoResponse,
             E::Protocol(_) | E::Exception(_) | E::UnsupportedModel(_) => Kind::DeviceError,
-            E::VerifyFailed { .. } => Kind::VerifyFailed,
+            E::VerifyFailed { .. } | E::OutputTurnedOff => Kind::VerifyFailed,
             E::ProtectionTripped(_) => Kind::ProtectionTripped,
             E::InvalidValue(_) => Kind::Usage,
         };
@@ -155,6 +155,7 @@ mod tests {
             kind(riden::Error::ProtectionTripped(riden::Protection::Ocp)),
             Kind::ProtectionTripped
         );
+        assert_eq!(kind(riden::Error::OutputTurnedOff), Kind::VerifyFailed);
         assert_eq!(kind(riden::Error::InvalidValue("x".into())), Kind::Usage);
     }
 
