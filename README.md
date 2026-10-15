@@ -71,10 +71,10 @@ effective soft limits with where each one came from.
 ```console
 $ rk6006 info
 Model          RK6006 (id 60066)
-Serial         15123
+Serial         15133
 Firmware       1.09
 Port           /dev/ttyUSB0 (115200 baud, address 1)
-Voltage limit  60.00 V (from model hard limit)
+Voltage limit  61.00 V (from model hard limit)
 Current limit  6.100 A (from model hard limit)
 ```
 
@@ -115,11 +115,26 @@ Turns the output on or off. Asking for the state it is already in is not an
 error. `on` first checks the active setpoints against the soft limits (they
 may have been changed on the front panel); `off` is never blocked.
 
+The device's own OVP and OCP can switch the output off again as soon as the
+voltage rises or current flows. So after turning the output on, `on` waits
+500 ms and checks that it is still on. If a protection tripped, `on` names it
+and exits with code 9; if the output went off for another reason, it exits
+with code 8.
+
+```console
+$ rk6006 on            # with 6.00 V set and OVP at 5.00 V on the front panel
+error: the output turned itself off: over-voltage protection (OVP) tripped (check the setpoints and the load against the OVP and OCP values on the front panel)
+$ echo $?
+9
+```
+
 ### `preset list | save <slot> | recall <slot>`
 
 Slots 1 to 9. `save` stores the active voltage and current and leaves the
 slot's OVP and OCP alone. `recall` makes a slot the active setting and follows
-the same safety rules as `set`.
+the same safety rules as `set`. Like recall on the front panel, it also makes
+the slot's OVP and OCP active, which can raise them; the safety rules only
+check the voltage and current.
 
 ```console
 $ rk6006 preset list
@@ -150,7 +165,9 @@ row `watch` exits with that error's exit code. Ctrl-C ends it cleanly with
 exit code 0, and so does a closed pipe (`| head`).
 
 The device needs about 140 ms to answer, so an interval below that simply
-samples as fast as the device allows. Other commands can run alongside:
+samples as fast as the device allows. Now and then the device does not answer
+the first request after the port is opened; the retry costs a 500 ms timeout,
+and `watch` then skips its first sample time. Other commands can run alongside:
 
 ```sh
 rk6006 watch --format csv > log.csv &
@@ -188,7 +205,7 @@ runaway scripts.
 
 | Rule | Overridable with `--force`? |
 | --- | --- |
-| A setpoint above the model's hard limit (RK6006: 60.00 V, 6.100 A) is refused. | no |
+| A setpoint above the model's hard limit (RK6006: 61.00 V, 6.100 A) is refused. | no |
 | A setpoint above the soft limit is refused. | yes |
 | Raising the voltage setpoint while the output is on is refused. | yes |
 | Turning the output on while a setpoint is above the soft limit (for example one set on the front panel) is refused. | yes |
@@ -210,13 +227,14 @@ $ echo $?
 $ rk6006 on --max-voltage 5      # with 15.00 V set on the device
 error: the voltage setpoint 15.00 V exceeds the soft limit of 5.00 V (from command line flag); output not enabled; use --force to override
 $ rk6006 set -v 70 --force
-error: voltage 70.00 V exceeds the RK6006 hard limit of 60.00 V; --force cannot override this
+error: voltage 70.00 V exceeds the RK6006 hard limit of 61.00 V; --force cannot override this
 ```
 
 Raising the voltage of a live output is refused the same way:
 
 ```console
 $ rk6006 on
+output on
 $ rk6006 set -v 6                # while 5.00 V is set and the output is on
 error: the output is on; raising the voltage from 5.00 V to 6.00 V is refused (lower it, turn the output off first, or use --force to override)
 ```
@@ -239,3 +257,4 @@ stderr; with `--json` they are one object such as
 | 6 | device or protocol error (bad CRC, Modbus exception, unsupported model) |
 | 7 | refused by a safety limit |
 | 8 | write verification failed (value read back differs) |
+| 9 | the output protection (OVP or OCP) tripped right after `on` |

@@ -132,7 +132,7 @@ fn run(cli: &Cli, matches: &ArgMatches) -> AppResult<()> {
         Command::Set { voltage, current } => {
             commands::set(&mut dev, &settings, *voltage, *current)?
         }
-        Command::On => commands::on(&mut dev, &settings)?,
+        Command::On => commands::on(&mut dev, &settings, commands::ON_SETTLE)?,
         Command::Off => commands::off(&mut dev)?,
         Command::Preset { op: PresetOp::List } => commands::preset_list(&mut dev)?,
         Command::Preset {

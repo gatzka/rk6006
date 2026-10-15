@@ -37,8 +37,18 @@ pub struct MockTransport {
     /// When set, `lock` fails with `Busy`.
     pub busy: bool,
     /// Writing slot `n` to register 19 copies preset `n` into registers 8
-    /// and 9. This is what the device is believed to do; see design.md.
+    /// and 9, as the device does (registers 80-83 stay as they are).
     pub emulate_recall: bool,
+    /// Simulates the output switching itself off right after an enable:
+    /// once `off_after_reads` reads of register 18 have seen it on, register
+    /// 18 drops to 0 and register 16 takes this value (1 OVP, 2 OCP, or 0 as
+    /// if the front panel's button had been pressed).
+    pub off_after_enable: Option<u16>,
+    /// Reads of register 18 that still see the output on: 1 (the default)
+    /// lets the enable's own read-back pass, 0 trips before it.
+    pub off_after_reads: u8,
+    /// Reads covering register 18 left before `off_after_enable` applies.
+    off_countdown: Option<u8>,
 }
 
 impl Default for MockTransport {
@@ -51,6 +61,9 @@ impl Default for MockTransport {
             events: Vec::new(),
             busy: false,
             emulate_recall: true,
+            off_after_enable: None,
+            off_after_reads: 1,
+            off_countdown: None,
         }
     }
 }
@@ -116,12 +129,28 @@ impl MockTransport {
         frame
     }
 
+    fn advance_off_after_enable(&mut self) {
+        match self.off_countdown {
+            Some(0) => {
+                self.off_countdown = None;
+                let protection = self.off_after_enable.unwrap_or(0);
+                self.regs.insert(16, protection);
+                self.regs.insert(18, 0);
+            }
+            Some(n) => self.off_countdown = Some(n - 1),
+            None => {}
+        }
+    }
+
     fn respond(&mut self, request: &[u8]) -> Vec<u8> {
         let function = request[1];
         match function {
             rtu::FN_READ_HOLDING => {
                 let start = u16::from_be_bytes([request[2], request[3]]);
                 let count = u16::from_be_bytes([request[4], request[5]]);
+                if (start..start + count).contains(&18) {
+                    self.advance_off_after_enable();
+                }
                 let mut frame = vec![self.address, function, (count * 2) as u8];
                 for r in start..start + count {
                     frame.extend_from_slice(&self.reg(r).to_be_bytes());
@@ -136,6 +165,13 @@ impl MockTransport {
                     .get(&register)
                     .map_or(value, |&max| value.min(max));
                 self.regs.insert(register, stored);
+                if register == 18 && stored == 1 {
+                    // Enabling the output clears the protection flag.
+                    self.regs.insert(16, 0);
+                    if self.off_after_enable.is_some() {
+                        self.off_countdown = Some(self.off_after_reads);
+                    }
+                }
                 if register == 19 && self.emulate_recall && (1..=9).contains(&value) {
                     let base = 80 + 4 * value;
                     let (v, i) = (self.reg(base), self.reg(base + 1));

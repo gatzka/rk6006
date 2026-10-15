@@ -187,10 +187,15 @@ pub fn check_enable(
     if force {
         return Ok(());
     }
+    // A refusal must not suggest the output is off when it is already on.
+    let outcome = if state.output_on {
+        "the output is already on and was left on".to_string()
+    } else {
+        format!("output not enabled; {FORCE_HINT}")
+    };
     if state.v_set_raw > limits.voltage.raw {
         return Err(refused(format!(
-            "the voltage setpoint {} exceeds the soft limit of {} (from {}); \
-             output not enabled; {FORCE_HINT}",
+            "the voltage setpoint {} exceeds the soft limit of {} (from {}); {outcome}",
             volts(model, state.v_set_raw),
             volts(model, limits.voltage.raw),
             limits.voltage.source.describe()
@@ -198,8 +203,7 @@ pub fn check_enable(
     }
     if state.i_set_raw > limits.current.raw {
         return Err(refused(format!(
-            "the current setpoint {} exceeds the soft limit of {} (from {}); \
-             output not enabled; {FORCE_HINT}",
+            "the current setpoint {} exceeds the soft limit of {} (from {}); {outcome}",
             amps(model, state.i_set_raw),
             amps(model, limits.current.raw),
             limits.current.source.describe()
@@ -279,7 +283,7 @@ mod tests {
         assert_eq!(
             l.voltage,
             Limit {
-                raw: 6000,
+                raw: 6100,
                 source: Source::Hard
             }
         );
@@ -303,7 +307,7 @@ mod tests {
         assert_eq!(
             l.voltage,
             Limit {
-                raw: 6000,
+                raw: 6100,
                 source: Source::Hard
             }
         );
@@ -463,6 +467,20 @@ mod tests {
         assert!(m.contains("30.00 V") && m.contains("not enabled"), "{m}");
         check_enable(model(), &limits(12.0), &state(3000, false), true).unwrap();
         check_enable(model(), &limits(12.0), &state(1200, false), false).unwrap();
+    }
+
+    #[test]
+    fn enable_refusal_on_a_live_output_says_it_is_on() {
+        let m = refusal(check_enable(
+            model(),
+            &limits(12.0),
+            &state(3000, true),
+            false,
+        ));
+        assert!(
+            m.contains("already on") && !m.contains("not enabled"),
+            "{m}"
+        );
     }
 
     #[test]

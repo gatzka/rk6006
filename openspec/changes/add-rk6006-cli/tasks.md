@@ -24,11 +24,11 @@
 
 Each write in this group is announced to the user and needs their agreement before it runs. The output stays off and no load is attached unless the user sets one up.
 
-- [ ] 4.1 Check the maximum voltage and current setpoints on the front panel and fix the model table; verify the table matches what the panel allows
-- [ ] 4.2 With a load attached and the user's agreement, check the scale of power (regs 12-13), the CV/CC encoding (reg 17), and the Ah/Wh scales (regs 38-41); verify the decoded values match the front panel, and update the design.md register table
+- [x] 4.1 Check the maximum voltage and current setpoints on the front panel and fix the model table; verify the table matches what the panel allows
+- [x] 4.2 With a load attached and the user's agreement, check the scale of power (regs 12-13), the CV/CC encoding (reg 17), and the Ah/Wh scales (regs 38-41); verify the decoded values match the front panel, and update the design.md register table
 - [x] 4.3 Check the preset layout (regs 80+4n) and whether writing register 19 recalls a preset; verify the result is recorded in design.md, choosing between the main recall approach and the fallback
-- [ ] 4.4 If possible, trigger OVP safely (low threshold, no load) to check the protection encoding (reg 16); verify the encoding is recorded, or note it as unverified
-- [ ] 4.5 Update `MockTransport` to match every finding above; verify the existing tests still pass
+- [x] 4.4 If possible, trigger OVP safely (low threshold, no load) to check the protection encoding (reg 16); verify the encoding is recorded, or note it as unverified
+- [x] 4.5 Update `MockTransport` to match every finding above; verify the existing tests still pass
 
 ## 5. Writes and sessions (`riden`)
 
@@ -56,11 +56,13 @@ Each write in this group is announced to the user and needs their agreement befo
 ## 8. Commands (`rk6006`)
 
 - [x] 8.1 Implement `info` (including the effective limits and their sources) with human and JSON output; verify against the device
-- [ ] 8.2 Implement `status` with human and JSON output, showing ext temp as absent; verify the output matches the front panel
+- [x] 8.2 Implement `status` with human and JSON output, showing ext temp as absent; verify the output matches the front panel
 - [x] 8.3 Implement `set` (rounding, all-or-nothing, guards, read-back, JSON result) in one session; verify mock-backed tests for each scenario in `specs/power-control/spec.md`, then `set -v 5` on the device with the output off
 - [x] 8.4 Implement `on`/`off` with the guards; verify mock tests, then an on/off cycle on the device without a load, with the user's agreement
 - [x] 8.5 Implement `preset list/save/recall`; verify mock tests for invalid slots and refused recalls
-- [ ] 8.6 Add a usage section for each command to the README; verify the examples run as written
+- [x] 8.6 Add a usage section for each command to the README; verify the examples run as written
+- [x] 8.7 Add the protection check after `on` (500 ms wait without the lock, then read registers 16-18; OVP/OCP -> exit code 9 naming it, output off without protection -> exit code 8, no wait if already on), add exit code 9 to the error mapping and the README, and make `MockTransport` clear register 16 when register 18 is set to 1; verify mock tests for a trip, a clean `on`, an output turned off without protection, and `on` while already on
+- [x] 8.8 With the user's agreement, trip OVP on the hardware as in 4.4; verify `rk6006 on` exits 9 and names OVP, and that `--json` writes a `protection_tripped` error to stderr
 
 ## 9. Watch (`rk6006`)
 

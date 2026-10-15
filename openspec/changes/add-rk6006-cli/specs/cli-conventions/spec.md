@@ -50,7 +50,7 @@ Errors SHALL be written to stderr, never to stdout. With `--json`, a failing com
 - **THEN** stdout is empty, and stderr has a JSON object whose error kind identifies a safety refusal
 
 ### Requirement: Exit codes
-The tool SHALL exit with 0 on success, 1 on an internal error, 2 on a usage or config error, 3 if the device was not found or the port cannot be opened, 4 if the port is busy, 5 on no response, 6 on a device or protocol error, 7 if refused by a safety limit, and 8 if write verification failed.
+The tool SHALL exit with 0 on success, 1 on an internal error, 2 on a usage or config error, 3 if the device was not found or the port cannot be opened, 4 if the port is busy, 5 on no response, 6 on a device or protocol error, 7 if refused by a safety limit, 8 if write verification failed, and 9 if the output protection (OVP or OCP) tripped.
 
 #### Scenario: Script checks a refusal
 - **WHEN** a script runs `rk6006 set -v 15` with a 12 V soft limit

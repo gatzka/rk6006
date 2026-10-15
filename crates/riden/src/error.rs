@@ -1,6 +1,8 @@
 use std::io;
 use std::time::Duration;
 
+use crate::snapshot::Protection;
+
 /// Everything that can go wrong while talking to the device.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -35,6 +37,18 @@ pub enum Error {
         wrote: u16,
         read: u16,
     },
+
+    /// The device turned the output off again right after it was enabled.
+    #[error("the output turned itself off: {0} tripped")]
+    ProtectionTripped(Protection),
+
+    /// The output was enabled and read back as on, but was off again a moment
+    /// later without a protection reported.
+    #[error(
+        "the output was turned off again right after it was enabled, not by OVP or OCP \
+         (by the front panel's button or another program?)"
+    )]
+    OutputTurnedOff,
 
     /// A caller-supplied value is outside what the device or protocol allows.
     #[error("invalid value: {0}")]

@@ -61,6 +61,17 @@ After every write, the tool SHALL read the written registers back. If a value di
 - **WHEN** `rk6006 off` is run while the setpoints exceed the soft limits
 - **THEN** the output is disabled without needing `--force`
 
+### Requirement: Protection check after enabling
+After turning the output on, `rk6006 on` SHALL wait 500 ms without holding the port lock, then read the protection and output state again. If the output has been turned off and the device reports OVP or OCP, the tool SHALL fail with the "protection tripped" exit code and name the protection. If the output has been turned off without a protection state, it SHALL fail with the "write verification failed" exit code. When the output was already on, the tool SHALL NOT wait.
+
+#### Scenario: Protection trips right after enabling
+- **WHEN** `rk6006 on` is run with the voltage setpoint above the device's OVP threshold, and the device turns the output off again within 500 ms
+- **THEN** the tool reports that OVP tripped and that the output is off, and fails with the "protection tripped" exit code
+
+#### Scenario: Output stays on
+- **WHEN** `rk6006 on` is run and the output is still on 500 ms later
+- **THEN** the command succeeds
+
 ### Requirement: Preset listing
 `rk6006 preset list` SHALL show the stored voltage, current, OVP, and OCP values of preset slots 1 to 9.
 

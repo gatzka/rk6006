@@ -22,7 +22,7 @@ pub const MODELS: &[Model] = &[Model {
     v_scale: 100,
     i_scale: 1000,
     p_scale: 100,
-    v_max_raw: 6000,
+    v_max_raw: 6100,
     i_max_raw: 6100,
 }];
 

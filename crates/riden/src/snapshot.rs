@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::error::{Error, Result};
 use crate::model::Model;
 
@@ -20,6 +22,29 @@ pub enum Protection {
     Ovp,
     Ocp,
     Other(u16),
+}
+
+impl Protection {
+    /// Decodes register 16.
+    pub fn from_register(value: u16) -> Self {
+        match value {
+            0 => Protection::None,
+            1 => Protection::Ovp,
+            2 => Protection::Ocp,
+            other => Protection::Other(other),
+        }
+    }
+}
+
+impl fmt::Display for Protection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Protection::None => f.write_str("no protection"),
+            Protection::Ovp => f.write_str("over-voltage protection (OVP)"),
+            Protection::Ocp => f.write_str("over-current protection (OCP)"),
+            Protection::Other(code) => write!(f, "protection code {code}"),
+        }
+    }
 }
 
 /// Everything the device reports about itself, read in one request so the
@@ -87,12 +112,7 @@ impl Snapshot {
             p_out: model.raw_to_watts(pair(regs[12], regs[13])),
             v_in: model.raw_to_volts(regs[14].into()),
             keypad_locked: regs[15] != 0,
-            protection: match regs[16] {
-                0 => Protection::None,
-                1 => Protection::Ovp,
-                2 => Protection::Ocp,
-                other => Protection::Other(other),
-            },
+            protection: Protection::from_register(regs[16]),
             mode: match regs[17] {
                 0 => Mode::ConstantVoltage,
                 1 => Mode::ConstantCurrent,
@@ -101,7 +121,8 @@ impl Snapshot {
             output_on: regs[18] != 0,
             int_temp_c: signed(regs[4], regs[5]),
             ext_temp_c: (ext > EXT_TEMP_ABSENT_AT_OR_BELOW).then_some(ext),
-            // Scale of the accumulators is not verified yet (see design.md).
+            // Both /1000, checked on hardware against the logged current and
+            // power summed over time (see design.md).
             ah: f64::from(pair(regs[38], regs[39])) / 1000.0,
             wh: f64::from(pair(regs[40], regs[41])) / 1000.0,
         })
@@ -156,6 +177,26 @@ mod tests {
         assert_eq!(s.mode, Mode::ConstantCurrent);
         assert!(s.output_on);
         assert_eq!((s.ah, s.wh), (1.5, 65.536));
+    }
+
+    #[test]
+    fn decodes_rk6006_under_load() {
+        // Captured on unit 15133 with a 50 ohm resistor: 10 V / 0.25 A set
+        // (CV), then the current limit lowered to 0.1 A (CC).
+        let mut m = MockTransport::rk6006();
+        m.load(8, &[1000, 250, 1001, 205, 0, 205, 6812, 1, 0, 0, 1]);
+        m.load(38, &[0, 11, 0, 110]);
+        let s = Snapshot::decode(&regs_from_mock(&mut m)).unwrap();
+        assert_eq!((s.v_out, s.i_out, s.p_out), (10.01, 0.205, 2.05));
+        assert_eq!(s.mode, Mode::ConstantVoltage);
+        assert!(s.output_on && s.keypad_locked);
+        assert_eq!((s.ah, s.wh), (0.011, 0.11));
+
+        m.load(9, &[100, 496, 101, 0, 50]);
+        m.load(17, &[1]);
+        let s = Snapshot::decode(&regs_from_mock(&mut m)).unwrap();
+        assert_eq!((s.v_out, s.i_out, s.p_out), (4.96, 0.101, 0.5));
+        assert_eq!(s.mode, Mode::ConstantCurrent);
     }
 
     #[test]
