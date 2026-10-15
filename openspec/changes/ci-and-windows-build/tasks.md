@@ -30,7 +30,7 @@
 ## 6. GitHub Actions
 
 - [x] 6.1 Add `.github/workflows/ci.yml`: triggers `pull_request` and `push` to `main`, `permissions: contents: read`, a concurrency group that cancels superseded runs, and a matrix over `ubuntu-latest` and `windows-latest` with `fail-fast: false`. A `rustup toolchain install` step without arguments installs the pinned toolchain, followed by `Swatinem/rust-cache`. Steps are `cargo fmt --check` (Linux only), `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`. Verify that the file parses (`actionlint` if available, otherwise a YAML parse) and that the same three commands pass locally on Linux.
-- [ ] 6.2 Once the user has pushed the branch and opened the pull request, verify that both matrix jobs are green on the pull request, that the install step's log shows 1.99.0, and that the Windows-only tests from 4.1, 4.3 and 5.2 ran. If a `cli.rs` test with a `/dev/...` port fails on Windows, switch its port name to per-platform constants and re-run.
+- [x] 6.2 Once the user has pushed the branch and opened the pull request, verify that both matrix jobs are green on the pull request, that the install step's log shows 1.99.0, and that the Windows-only tests from 4.1, 4.3 and 5.2 ran. If a `cli.rs` test with a `/dev/...` port fails on Windows, switch its port name to per-platform constants and re-run.
 
 ## 7. Manual check on Windows (user's call)
 
