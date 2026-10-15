@@ -28,7 +28,7 @@ reg     meaning                   scale     verified
 12-13   P out (hi, lo)            /100      yes (205 = 2.05 W = V x I)
 14      V in                      /100      plausible (68.34)
 15      keypad lock               -         plausible
-16      protection 0/1=OVP/2=OCP  -         no (encoding)
+16      protection 0/1=OVP/2=OCP  -         yes (both tripped on hardware)
 17      CV=0 / CC=1               -         yes (1 at 4.96 V out, 10 V set)
 18      output enable             -         plausible
 19      preset recall             -         yes (write slot n; V/I setpoints follow)
@@ -43,6 +43,10 @@ reg     meaning                   scale     verified
 Registers 80-83 (group M0) are not a live view of the active settings. After `preset recall 1` and a `set` on unit 15133, registers 8-9 followed each time, but 80-83 kept 24.00 V / 5.000 A / OVP 61.93 V / OCP 6.200 A, and no other register in 0-119 changed. So the active OVP and OCP cannot be read over Modbus.
 
 Registers 10-13, 17 and 38-41 were checked on unit 15133 with a 50 ohm resistor (48.8 ohm measured): at 10 V / 0.25 A set the output was CV at 10.01 V / 0.205 A / 2.05 W; lowering the current limit to 0.1 A gave CC at 4.96 V / 0.101 A. Over 3 minutes at 2.05 W, the change in Ah and Wh matched the logged current and power summed over time within 2%. Ah and Wh keep their values after the output is turned off.
+
+OVP was tripped with OVP set to 5.00 V on the panel and 6 V set: register 16 read 1 and the device turned the output off itself (register 18 = 0) about 150 ms after `on` had read back success. OCP was tripped the same way with OCP set to 0.050 A on the panel and about 0.1 A flowing (5 V into the resistor): register 16 read 2. The flag stays latched: neither `off`, a change of OVP/OCP on the panel, nor `preset recall` cleared it; only the next trip replaced it. During the voltage ramp, register 17 read 1 (CC) at 5.14 V / 0.105 A with a 0.25 A limit, as in the earlier no-load capacitor charge; the mode is only meaningful once the output has settled.
+
+Registers 80-83 (M0) are written when settings change on the front panel: after OVP was set to 5.00 V there, they held the whole active state (10.00 V / 0.250 A / 5.00 V / 6.200 A). Register 19 keeps the last recalled slot.
 
 ## Goals / Non-Goals
 
@@ -141,7 +145,7 @@ When both setpoints change, decreases are written before increases. This way the
 
 ### Preset recall through register 19
 
-To recall a preset, the tool reads the slot (registers 80+4n), runs the safety checks on its V and I values, writes the slot number to register 19, and then reads back registers 8 and 9 to confirm they match the slot. Using the device's own recall also applies the slot's OVP and OCP values, just as the front panel does.
+To recall a preset, the tool reads the slot (registers 80+4n), runs the safety checks on its V and I values, writes the slot number to register 19, and then reads back registers 8 and 9 to confirm they match the slot. Using the device's own recall also applies the slot's OVP and OCP values, just as the front panel does (confirmed on hardware, see Open Questions).
 
 *Fallback:* if register 19 turns out not to behave this way, `recall` writes V and I directly from the slot and prints a note that OVP and OCP were not applied. The spec allows either approach.
 
@@ -171,5 +175,5 @@ None. This is a new tool. Install with `cargo install --path crates/rk6006`.
 
 - Maximum voltage setpoint: is it 60.00 V or slightly more (the RD6006 allows 61 V on some firmware)? Read it from the front panel and adjust the model table if needed.
 - Encoding of register 16 (protection). The CV/CC encoding and the power, Ah, and Wh scales are confirmed (see the register table).
-- ~~Does writing register 19 recall a preset?~~ Yes, verified on hardware: after `preset save 9` and a different `set`, `preset recall 9` brought the setpoints back, so the main approach is used and the fallback is not needed. Whether the slot's OVP/OCP are also applied cannot be seen over Modbus (registers 80-83 do not follow, see the register table); it has to be checked on the front panel.
+- ~~Does writing register 19 recall a preset?~~ Yes, verified on hardware: after `preset save 9` and a different `set`, `preset recall 9` brought the setpoints back, so the main approach is used and the fallback is not needed. The slot's OVP is applied too: before `preset recall 1` on unit 15133 the stored active OVP was 61.93 V (register 82), and afterwards the front panel showed M1's 62.00 V. This cannot be seen over Modbus (registers 80-83 do not follow, see the register table). OCP is applied as well: with OCP set to 0.050 A on the panel, `preset recall 1` brought the panel back to M1's 6.200 A.
 - Observed during a no-load `on`: the mode register read `cc` while the output capacitor charged (0.009 A at 1-4 V) and `cv` once settled. With the encoding now confirmed under load, this reads as a short current-limited start.

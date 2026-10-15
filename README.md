@@ -119,7 +119,9 @@ may have been changed on the front panel); `off` is never blocked.
 
 Slots 1 to 9. `save` stores the active voltage and current and leaves the
 slot's OVP and OCP alone. `recall` makes a slot the active setting and follows
-the same safety rules as `set`.
+the same safety rules as `set`. Like recall on the front panel, it also makes
+the slot's OVP and OCP active, which can raise them; the safety rules only
+check the voltage and current.
 
 ```console
 $ rk6006 preset list
